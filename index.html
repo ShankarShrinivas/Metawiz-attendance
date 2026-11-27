@@ -1,0 +1,3060 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Metawiz HR" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#312e81" />
+  <title>Metawiz Technology Pvt Ltd — Attendance & Payroll</title>
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+
+    /* iOS & Android Safe Area Insets */
+    .safe-top {
+      padding-top: max(0.75rem, env(safe-area-inset-top));
+    }
+    .safe-bottom {
+      padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    }
+
+    /* Subtle GPS Pulse Animation */
+    @keyframes gpsPulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.7); opacity: 0.25; }
+    }
+    .gps-pulse {
+      animation: gpsPulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* Clean Print Stylesheet for Metawiz Pay Slip */
+    @media print {
+      body * {
+        visibility: hidden !important;
+      }
+      #payslip-print-container,
+      #payslip-print-container * {
+        visibility: visible !important;
+      }
+      #payslip-print-container {
+        position: fixed !important;
+        inset: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        padding: 16px !important;
+        background: #ffffff !important;
+        box-shadow: none !important;
+        border: none !important;
+        overflow: visible !important;
+      }
+      .no-print {
+        display: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex justify-center">
+
+  <!-- Toast Notification Stack -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] w-[92%] max-w-md pointer-events-none flex flex-col gap-2 no-print"></div>
+
+  <!-- App Root Shell (Mobile-First, expands gracefully on Tablet/Desktop) -->
+  <div id="app-shell" class="w-full max-w-2xl min-h-screen bg-slate-50 flex flex-col relative sm:my-4 sm:min-h-[calc(100vh-2rem)] sm:rounded-3xl sm:shadow-2xl sm:border sm:border-slate-200/80 overflow-hidden">
+    <div id="app-root" class="flex-1 flex flex-col">
+      <!-- Dynamic Login or Authenticated App View renders here -->
+      <div class="flex-1 flex flex-col items-center justify-center p-8 text-slate-400 gap-3">
+        <div class="w-9 h-9 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+        <p class="text-sm font-semibold text-slate-500">Initializing Metawiz Attendance...</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Global Modal Host (Employee Editor, Mark Resigned, Branch Editor, Pay Slip, Install Guide) -->
+  <div id="modal-root" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"></div>
+
+  <!-- Inline Dynamic PWA Manifest Setup -->
+  <script>
+    (function setupPwaManifest() {
+      try {
+        const manifest = {
+          name: "Metawiz Technology Attendance & Payroll",
+          short_name: "Metawiz HR",
+          start_url: ".",
+          display: "standalone",
+          background_color: "#f8fafc",
+          theme_color: "#312e81",
+          description: "GPS Geofenced Attendance, Leave & Payroll Management for Metawiz Technology Pvt Ltd"
+        };
+        const blob = new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" });
+        const manifestUrl = URL.createObjectURL(blob);
+        const link = document.createElement("link");
+        link.rel = "manifest";
+        link.href = manifestUrl;
+        document.head.appendChild(link);
+      } catch (e) {
+        // Ignore if sandbox restricts blob manifest
+      }
+    })();
+  </script>
+
+  <!-- Main Application Module -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // =========================================================================
+    // 1. CONSTANTS, COMPANY METADATA & CENTRAL STATE
+    // =========================================================================
+    const COMPANY = {
+      name: "Metawiz Technology Pvt Limited",
+      shortName: "Metawiz Technology Pvt Ltd",
+      addressLine: "New No 17, Old No 388/17 E Rajajinagar 1ST Block, Bangalore, Karnataka 560010, IN",
+      fullAddress: "New No 17, Old No 388/17 E, 19th H Main Rd, opp. Vidya Vardhaka E M School, 1st N Block, 2nd Stage, Rajajinagar, Bengaluru, Karnataka 560010, India"
+    };
+
+    const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const appId = typeof __app_id !== "undefined" ? __app_id : "metawiz-attendance-v3";
+
+    let db = null;
+    let auth = null;
+    let firebaseUser = null;
+    let useCloud = false;
+    let clockInterval = null;
+
+    const state = {
+      initialized: false,
+      sessionUserId: null, // Logged-in Employee ID (e.g., "ADMIN01" or "MW001")
+      loginError: null,
+      activeTab: "clock",
+
+      // Synced Collections
+      branches: [],
+      employees: [],
+      attendanceLogs: [],
+      leaveRequests: [],
+      regularizationRequests: [],
+      holidays: [],
+
+      // Live GPS & Test Simulator (GPS-Only Verification)
+      gps: {
+        mode: "sim_inside", // "real" | "sim_inside" | "sim_outside"
+        lat: null,
+        lng: null,
+        accuracy: 10,
+        distanceMeters: 45,
+        statusText: "Simulated GPS (45m)",
+        warning: null,
+        error: null,
+        watchId: null
+      },
+
+      // UI Filters & Selections
+      selectedPayrollMonth: getCurrentYearMonth(), // "YYYY-MM"
+      showPastResignedPayroll: false,
+      teamLogFilter: "all", // "all" | "delayed" | "early" | "flagged"
+      teamEmployeeFilter: "all",
+      staffSearch: "",
+      staffStatusFilter: "all", // "all" | "Active" | "Resigned"
+      approvalSubTab: "leaves" // "leaves" | "regularizations"
+    };
+
+    // =========================================================================
+    // 2. DEFAULT SEED DATA (PRE-POPULATED ON FIRST RUN)
+    // =========================================================================
+    function buildDefaultSeedData() {
+      const today = getTodayKey();
+      const ym = getCurrentYearMonth();
+      const [curYear, curMonth] = ym.split("-").map(Number);
+
+      const branches = [
+        {
+          id: "BR-HQ",
+          name: "Rajajinagar HQ (Metadesk)",
+          lat: 13.0012,
+          lng: 77.5543,
+          radiusMeters: 100,
+          address: "New No 17, Old No 388/17 E, Rajajinagar 1st Block, Bengaluru 560010"
+        }
+      ];
+
+      const employees = [
+        {
+          id: "ADMIN01",
+          pin: "1234",
+          name: "HR Manager",
+          role: "admin",
+          status: "Active",
+          lastWorkingDay: "",
+          resignationRemarks: "",
+          designation: "Operations Manager",
+          dateOfJoining: "2024-01-10",
+          branchId: "BR-HQ",
+          wfhAllowed: true,
+          shiftStart: "09:30",
+          shiftEnd: "18:30",
+          overnightShift: false,
+          graceMinutes: 15,
+          weekOffs: [0, 6],
+          policyMode: "track_only",
+          latePerHalfDay: 3,
+          earlyLogoutGrace: 10,
+          countEarlyTowardPenalty: false,
+          leaveQuotas: { CL: 12, SL: 8, EL: 15, CompOff: 0 },
+          halfDayAllowed: true,
+          grossSalary: 95000,
+          basicPct: 50,
+          hraPct: 20,
+          transportPct: 2,
+          otherPct: 28,
+          professionalTax: 200,
+          tds: 2500,
+          incentive: 0
+        },
+        {
+          id: "MW001",
+          pin: "1111",
+          name: "Venkatesh Bantupalli",
+          role: "employee",
+          status: "Active",
+          lastWorkingDay: "",
+          resignationRemarks: "",
+          designation: "Salesforce Developer",
+          dateOfJoining: "2026-02-15",
+          branchId: "BR-HQ",
+          wfhAllowed: false,
+          shiftStart: "10:00",
+          shiftEnd: "19:00",
+          overnightShift: false,
+          graceMinutes: 15,
+          weekOffs: [0, 6],
+          policyMode: "auto_deduct",
+          latePerHalfDay: 3,
+          earlyLogoutGrace: 10,
+          countEarlyTowardPenalty: true,
+          leaveQuotas: { CL: 12, SL: 8, EL: 15, CompOff: 0 },
+          halfDayAllowed: true,
+          grossSalary: 125000,
+          basicPct: 50,
+          hraPct: 20,
+          transportPct: 2,
+          otherPct: 28,
+          professionalTax: 200,
+          tds: 0,
+          incentive: 0
+        }
+      ];
+
+      const holidays = [
+        { id: "HOL-1", date: "2026-01-26", name: "Republic Day" },
+        { id: "HOL-2", date: "2026-05-01", name: "May Day / Labour Day" },
+        { id: "HOL-3", date: "2026-08-15", name: "Independence Day" },
+        { id: "HOL-4", date: "2026-10-02", name: "Gandhi Jayanti" },
+        { id: "HOL-5", date: "2026-11-01", name: "Kannada Rajyotsava" },
+        { id: "HOL-6", date: "2026-12-25", name: "Christmas Day" }
+      ];
+
+      // Seed realistic sample GPS logs for Venkatesh in current month
+      const attendanceLogs = [];
+      const pad = (n) => String(n).padStart(2, "0");
+      const todayDay = Math.min(new Date().getDate(), 25);
+      for (let d = 1; d < todayDay; d++) {
+        const dt = new Date(curYear, curMonth - 1, d);
+        const dow = dt.getDay();
+        const dateKey = `${curYear}-${pad(curMonth)}-${pad(d)}`;
+        if (dow === 0 || dow === 6 || holidays.some((h) => h.date === dateKey)) continue;
+
+        const isLateSample = d % 5 === 0;
+        const isEarlySample = d % 9 === 0;
+        const inHour = isLateSample ? "10:28" : "09:56";
+        const outHour = isEarlySample ? "18:35" : "19:10";
+
+        attendanceLogs.push({
+          id: `LOG-MW001-${dateKey}`,
+          empId: "MW001",
+          empName: "Venkatesh Bantupalli",
+          branchId: "BR-HQ",
+          branchName: "Rajajinagar HQ (Metadesk)",
+          dateKey,
+          clockInTime: `${dateKey}T${inHour}:00`,
+          clockOutTime: `${dateKey}T${outHour}:00`,
+          clockInLat: 13.0014,
+          clockInLng: 77.5544,
+          clockOutLat: 13.0013,
+          clockOutLng: 77.5545,
+          clockInDistance: 28,
+          clockOutDistance: 31,
+          isDelayed: isLateSample,
+          delayedMinutes: isLateSample ? 28 : 0,
+          isEarlyLogout: isEarlySample,
+          earlyLogoutMinutes: isEarlySample ? 25 : 0,
+          overtimeMinutes: isEarlySample ? 0 : 10,
+          durationMinutes: isLateSample ? 522 : isEarlySample ? 519 : 554,
+          isSimulated: false,
+          gpsWarning: null,
+          source: "Geofence",
+          createdAt: dt.getTime()
+        });
+      }
+
+      const leaveRequests = [
+        {
+          id: "LV-DEMO-1",
+          empId: "MW001",
+          empName: "Venkatesh Bantupalli",
+          leaveType: "CL",
+          durationType: "Full Day",
+          startDate: today,
+          endDate: today,
+          days: 1,
+          reason: "Personal work at bank",
+          status: "Pending",
+          reviewedBy: null,
+          createdAt: Date.now() - 7200000
+        }
+      ];
+
+      const regularizationRequests = [
+        {
+          id: "REG-DEMO-1",
+          empId: "MW001",
+          empName: "Venkatesh Bantupalli",
+          dateKey: today,
+          type: "Missed Clock-Out",
+          requestedTime: "19:05",
+          reason: "Phone battery drained before leaving office",
+          status: "Pending",
+          reviewedBy: null,
+          createdAt: Date.now() - 3600000
+        }
+      ];
+
+      return { branches, employees, holidays, attendanceLogs, leaveRequests, regularizationRequests };
+    }
+
+    // =========================================================================
+    // 3. HELPER & FORMATTING UTILITIES
+    // =========================================================================
+    function getTodayKey() {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    }
+
+    function getCurrentYearMonth() {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    }
+
+    function escapeHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function isEmployeeResigned(emp) {
+      return (emp?.status || "Active") === "Resigned";
+    }
+
+    function formatINR(num) {
+      const n = Math.round(Number(num) || 0);
+      if (n === 0) return "₹ -";
+      return "₹ " + n.toLocaleString("en-IN");
+    }
+
+    function formatINRPlain(num) {
+      return Math.round(Number(num) || 0).toLocaleString("en-IN");
+    }
+
+    function timeToMins(hhmm) {
+      if (!hhmm || !hhmm.includes(":")) return 0;
+      const [h, m] = hhmm.split(":").map(Number);
+      return h * 60 + m;
+    }
+
+    function format24To12(hhmm) {
+      if (!hhmm || !hhmm.includes(":")) return "--:--";
+      const [hRaw, mRaw] = hhmm.split(":").map(Number);
+      const ampm = hRaw >= 12 ? "PM" : "AM";
+      const h = hRaw % 12 || 12;
+      return `${String(h).padStart(2, "0")}:${String(mRaw).padStart(2, "0")} ${ampm}`;
+    }
+
+    function formatIsoTime(iso) {
+      if (!iso) return "--:--";
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return "--:--";
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function formatDateShort(dateKey) {
+      if (!dateKey) return "--";
+      const [y, m, d] = dateKey.split("-").map(Number);
+      const dt = new Date(y, m - 1, d);
+      return dt.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "2-digit" }).replace(/ /g, "/");
+    }
+
+    function formatDateReadable(dateKey) {
+      if (!dateKey) return "--";
+      const [y, m, d] = dateKey.split("-").map(Number);
+      const dt = new Date(y, m - 1, d);
+      return dt.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+    }
+
+    function formatMonthLabel(ym) {
+      if (!ym) return "";
+      const [y, m] = ym.split("-").map(Number);
+      const dt = new Date(y, m - 1, 1);
+      return dt.toLocaleDateString("en-US", { month: "short", year: "2-digit" }).replace(" ", "-");
+    }
+
+    function formatMinsToHours(mins) {
+      if (mins == null || mins < 0) return "--";
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      return h > 0 ? `${h}h ${m}m` : `${m}m`;
+    }
+
+    function calcInclusiveDays(start, end) {
+      if (!start || !end) return 1;
+      const s = new Date(start + "T00:00:00");
+      const e = new Date(end + "T00:00:00");
+      return Math.max(1, Math.round((e - s) / 86400000) + 1);
+    }
+
+    function haversineMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const toRad = (d) => (d * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
+
+    function showToast(msg, type = "info") {
+      const container = document.getElementById("toast-container");
+      const styles = {
+        success: "bg-emerald-600 text-white",
+        error: "bg-rose-600 text-white",
+        warning: "bg-amber-500 text-white",
+        info: "bg-slate-900 text-white"
+      };
+      const el = document.createElement("div");
+      el.className = `${styles[type] || styles.info} px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold flex items-center justify-between gap-2 transition-all duration-300 opacity-0 -translate-y-2 pointer-events-auto`;
+      el.textContent = msg;
+      container.appendChild(el);
+      requestAnimationFrame(() => el.classList.remove("opacity-0", "-translate-y-2"));
+      setTimeout(() => {
+        el.classList.add("opacity-0", "-translate-y-2");
+        setTimeout(() => el.remove(), 300);
+      }, 3600);
+    }
+
+    function getCurrentUser() {
+      return state.employees.find((e) => e.id === state.sessionUserId) || null;
+    }
+
+    function getBranchForEmployee(emp) {
+      if (!emp) return state.branches[0] || null;
+      return state.branches.find((b) => b.id === emp.branchId) || state.branches[0] || null;
+    }
+
+    function getInitials(name) {
+      const p = (name || "U").trim().split(/\s+/);
+      return ((p[0]?.[0] || "") + (p[1]?.[0] || p[0]?.[1] || "")).toUpperCase() || "U";
+    }
+
+    function refreshIcons() {
+      if (window.lucide) {
+        try { window.lucide.createIcons(); } catch (_) {}
+      }
+    }
+
+    // =========================================================================
+    // 4. FIREBASE FIRESTORE SYNC & CRUD LAYER (STRICT RULES COMPLIANT)
+    // =========================================================================
+    function colRef(name) {
+      return collection(db, "artifacts", appId, "public", "data", name);
+    }
+
+    function docRef(name, id) {
+      return doc(db, "artifacts", appId, "public", "data", name, id);
+    }
+
+    async function saveRecord(colName, id, data) {
+      if (useCloud && firebaseUser) {
+        await setDoc(docRef(colName, id), data, { merge: true });
+      } else {
+        const list = state[colName];
+        const idx = list.findIndex((item) => item.id === id);
+        if (idx >= 0) list[idx] = { ...list[idx], ...data, id };
+        else list.unshift({ ...data, id });
+      }
+    }
+
+    async function removeRecord(colName, id) {
+      if (useCloud && firebaseUser) {
+        await deleteDoc(docRef(colName, id));
+      } else {
+        state[colName] = state[colName].filter((item) => item.id !== id);
+      }
+    }
+
+    async function seedFirestoreIfEmpty() {
+      if (!useCloud || !firebaseUser) return;
+      const empSnap = await getDocs(colRef("employees"));
+      if (!empSnap.empty) return;
+
+      const seed = buildDefaultSeedData();
+      const tasks = [];
+      seed.branches.forEach((b) => tasks.push(setDoc(docRef("branches", b.id), b)));
+      seed.employees.forEach((e) => tasks.push(setDoc(docRef("employees", e.id), e)));
+      seed.holidays.forEach((h) => tasks.push(setDoc(docRef("holidays", h.id), h)));
+      seed.attendanceLogs.forEach((l) => tasks.push(setDoc(docRef("attendanceLogs", l.id), l)));
+      seed.leaveRequests.forEach((lv) => tasks.push(setDoc(docRef("leaveRequests", lv.id), lv)));
+      seed.regularizationRequests.forEach((r) => tasks.push(setDoc(docRef("regularizationRequests", r.id), r)));
+      await Promise.all(tasks);
+    }
+
+    function subscribeCollections() {
+      if (!useCloud || !firebaseUser) return;
+      const collections = [
+        "branches",
+        "employees",
+        "attendanceLogs",
+        "leaveRequests",
+        "regularizationRequests",
+        "holidays"
+      ];
+
+      collections.forEach((colName) => {
+        onSnapshot(
+          colRef(colName),
+          (snap) => {
+            const arr = [];
+            snap.forEach((d) => {
+              const data = d.data();
+              if (colName === "employees" && !data.status) {
+                data.status = "Active";
+              }
+              arr.push({ id: d.id, ...data });
+            });
+            if (colName === "attendanceLogs" || colName === "leaveRequests" || colName === "regularizationRequests") {
+              arr.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            } else if (colName === "holidays") {
+              arr.sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+            } else if (colName === "employees") {
+              arr.sort((a, b) => (a.id || "").localeCompare(b.id || ""));
+            }
+            state[colName] = arr;
+
+            // If currently logged-in employee was marked resigned remotely, sign them out immediately
+            const cur = getCurrentUser();
+            if (cur && isEmployeeResigned(cur)) {
+              stopGpsWatch();
+              state.sessionUserId = null;
+              state.loginError = `Access denied: Marked as Resigned (LWD: ${cur.lastWorkingDay ? formatDateShort(cur.lastWorkingDay) : "N/A"}). Contact HR.`;
+            }
+
+            updateGpsDistance();
+            renderApp();
+          },
+          (err) => {
+            console.error(`Firestore sync error (${colName}):`, err);
+          }
+        );
+      });
+    }
+
+    async function bootstrapApp() {
+      try {
+        const cfgStr = typeof __firebase_config !== "undefined" ? __firebase_config : null;
+        if (!cfgStr) throw new Error("No cloud config detected; running in live session mode.");
+
+        const app = initializeApp(JSON.parse(cfgStr));
+        db = getFirestore(app);
+        auth = getAuth(app);
+
+        // Authenticate FIRST before any Firestore operation
+        if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+        firebaseUser = auth.currentUser;
+        if (!firebaseUser) throw new Error("Auth user unavailable");
+
+        useCloud = true;
+        await seedFirestoreIfEmpty();
+        state.initialized = true;
+        subscribeCollections();
+      } catch (err) {
+        console.warn("Running in local in-memory mode:", err.message);
+        useCloud = false;
+        const seed = buildDefaultSeedData();
+        state.branches = seed.branches;
+        state.employees = seed.employees;
+        state.holidays = seed.holidays;
+        state.attendanceLogs = seed.attendanceLogs;
+        state.leaveRequests = seed.leaveRequests;
+        state.regularizationRequests = seed.regularizationRequests;
+        state.initialized = true;
+        renderApp();
+      }
+    }
+
+    // =========================================================================
+    // 5. GPS & GEOFENCING ENGINE (GPS-ONLY PUNCH VERIFICATION)
+    // =========================================================================
+    function updateGpsDistance() {
+      const emp = getCurrentUser();
+      const branch = getBranchForEmployee(emp);
+      if (!branch) return;
+
+      const rad = Number(branch.radiusMeters) || 100;
+      if (state.gps.mode === "sim_inside") {
+        state.gps.distanceMeters = Math.min(45, Math.max(10, Math.floor(rad * 0.45)));
+        state.gps.lat = Number((branch.lat + 0.00032).toFixed(6));
+        state.gps.lng = Number((branch.lng + 0.00022).toFixed(6));
+        state.gps.accuracy = 8;
+        state.gps.error = null;
+        state.gps.warning = "Simulated GPS active — punch will be tagged [Simulated] in audit trail.";
+        state.gps.statusText = `Simulated • ${state.gps.distanceMeters}m from ${branch.name}`;
+      } else if (state.gps.mode === "sim_outside") {
+        state.gps.distanceMeters = Math.max(250, rad + 150);
+        state.gps.lat = Number((branch.lat + 0.0019).toFixed(6));
+        state.gps.lng = Number((branch.lng + 0.0016).toFixed(6));
+        state.gps.accuracy = 12;
+        state.gps.error = null;
+        state.gps.warning = "Simulated GPS active (Outside 100m geofence).";
+        state.gps.statusText = `Simulated • ${state.gps.distanceMeters}m from ${branch.name}`;
+      } else {
+        if (state.gps.lat != null && state.gps.lng != null) {
+          state.gps.distanceMeters = haversineMeters(state.gps.lat, state.gps.lng, branch.lat, branch.lng);
+          state.gps.statusText = `Live GPS (±${Math.round(state.gps.accuracy || 15)}m)`;
+          state.gps.warning = (state.gps.accuracy && state.gps.accuracy > 80)
+            ? `Low GPS accuracy (±${Math.round(state.gps.accuracy)}m). Move near a window or outdoors.`
+            : null;
+        } else if (!state.gps.error) {
+          state.gps.distanceMeters = null;
+          state.gps.statusText = "Acquiring live GPS...";
+        }
+      }
+    }
+
+    function stopGpsWatch() {
+      if (state.gps.watchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(state.gps.watchId);
+        state.gps.watchId = null;
+      }
+    }
+
+    function startRealGps() {
+      stopGpsWatch();
+      if (!navigator.geolocation) {
+        state.gps.error = "Geolocation is not supported by this browser.";
+        state.gps.distanceMeters = null;
+        renderApp();
+        return;
+      }
+      state.gps.error = null;
+      state.gps.statusText = "Acquiring live GPS...";
+      renderApp();
+
+      state.gps.watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          state.gps.lat = Number(pos.coords.latitude.toFixed(6));
+          state.gps.lng = Number(pos.coords.longitude.toFixed(6));
+          state.gps.accuracy = pos.coords.accuracy;
+          state.gps.error = null;
+          updateGpsDistance();
+          if (state.activeTab === "clock") renderApp();
+        },
+        (err) => {
+          const map = {
+            1: "Location permission denied. Enable GPS in browser settings or use GPS Test Selector.",
+            2: "GPS signal unavailable. Try outdoors or switch to GPS Test Selector.",
+            3: "GPS request timed out. Tap Refresh."
+          };
+          state.gps.error = map[err.code] || "Could not read GPS position.";
+          state.gps.distanceMeters = null;
+          if (state.activeTab === "clock") renderApp();
+        },
+        { enableHighAccuracy: true, timeout: 12000, maximumAge: 5000 }
+      );
+    }
+
+    function setGpsMode(mode) {
+      state.gps.mode = mode;
+      if (mode === "real") {
+        startRealGps();
+      } else {
+        stopGpsWatch();
+        updateGpsDistance();
+        renderApp();
+      }
+    }
+
+    // =========================================================================
+    // 6. LEAVE BALANCES & LWD-AWARE PAYROLL CALCULATION ENGINE
+    // =========================================================================
+    function computeLeaveBalances(emp) {
+      const quotas = emp.leaveQuotas || { CL: 12, SL: 8, EL: 15, CompOff: 0 };
+      const used = { CL: 0, SL: 0, EL: 0, CompOff: 0 };
+      const curYear = new Date().getFullYear().toString();
+
+      state.leaveRequests
+        .filter((l) => l.empId === emp.id && l.status === "Approved" && (l.startDate || "").startsWith(curYear))
+        .forEach((l) => {
+          if (used[l.leaveType] !== undefined) {
+            used[l.leaveType] += Number(l.days) || 0;
+          }
+        });
+
+      return ["CL", "SL", "EL", "CompOff"].map((type) => ({
+        type,
+        label: type === "CL" ? "Casual (CL)" : type === "SL" ? "Sick (SL)" : type === "EL" ? "Earned (EL)" : "Comp-Off",
+        opening: Number(quotas[type]) || 0,
+        used: used[type],
+        remaining: Math.max(0, (Number(quotas[type]) || 0) - used[type])
+      }));
+    }
+
+    /**
+     * Checks if a resigned employee's LWD is strictly before the start of the given YYYY-MM month.
+     */
+    function isResignedBeforeMonth(emp, yearMonth) {
+      if (!isEmployeeResigned(emp) || !emp.lastWorkingDay) return false;
+      const monthStart = `${yearMonth}-01`;
+      return emp.lastWorkingDay < monthStart;
+    }
+
+    /**
+     * Dynamically calculates full monthly payroll & attendance breakdown for an employee,
+     * factoring DOJ, Resigned LWD pro-rating, weekly offs, holidays, leaves & late penalties.
+     */
+    function computeEmployeePayroll(emp, yearMonth) {
+      const [yStr, mStr] = yearMonth.split("-");
+      const year = Number(yStr);
+      const month = Number(mStr); // 1-12
+      const daysInMonth = new Date(year, month, 0).getDate();
+      const pad = (n) => String(n).padStart(2, "0");
+      const monthStart = `${year}-${pad(month)}-01`;
+      const monthEnd = `${year}-${pad(month)}-${pad(daysInMonth)}`;
+
+      const holidaySet = new Set(state.holidays.map((h) => h.date));
+      const weekOffSet = new Set(emp.weekOffs || [0, 6]);
+      const doj = emp.dateOfJoining || `${year}-01-01`;
+      const resigned = isEmployeeResigned(emp);
+      const lwd = resigned && emp.lastWorkingDay ? emp.lastWorkingDay : null;
+      const lwdInMonth = Boolean(lwd && lwd >= monthStart && lwd <= monthEnd);
+      const resignedBeforeMonth = Boolean(lwd && lwd < monthStart);
+
+      // Filter attendance logs for this employee & month (ignore any logs after LWD if resigned)
+      const monthLogs = state.attendanceLogs.filter(
+        (l) => l.empId === emp.id && (l.dateKey || "").startsWith(yearMonth) && (!lwd || l.dateKey <= lwd)
+      );
+      const logByDate = new Map();
+      monthLogs.forEach((l) => logByDate.set(l.dateKey, l));
+
+      const approvedLeaves = state.leaveRequests.filter(
+        (l) => l.empId === emp.id && l.status === "Approved"
+      );
+
+      let workingDays = 0;
+      let presentDays = 0;
+      let paidLeaveDays = 0;
+      let unpaidLeaveDays = 0;
+      let preJoiningDays = 0;
+      let postLwdDays = 0;
+      let absentWorkingDays = 0;
+
+      const todayKey = getTodayKey();
+      const isCurrentMonth = yearMonth === getCurrentYearMonth();
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateKey = `${year}-${pad(month)}-${pad(d)}`;
+        const dow = new Date(year, month - 1, d).getDay();
+        const isHoliday = holidaySet.has(dateKey);
+        const isWeekOff = weekOffSet.has(dow);
+        const isWorkingDay = !isHoliday && !isWeekOff;
+
+        // If employee has resigned and date is after LWD: stop counting working/absent days; treat as post-exit LOP
+        if (lwd && dateKey > lwd) {
+          postLwdDays++;
+          continue;
+        }
+
+        if (isWorkingDay) workingDays++;
+
+        // Before Date of Joining => Pre-joining LOP
+        if (dateKey < doj) {
+          preJoiningDays++;
+          continue;
+        }
+
+        if (!isWorkingDay) {
+          // Week-off or Company Holiday during active tenure is paid
+          continue;
+        }
+
+        // Check if attendance log exists
+        if (logByDate.has(dateKey)) {
+          presentDays++;
+          continue;
+        }
+
+        // Check if approved leave covers this date
+        const matchingLeave = approvedLeaves.find(
+          (lv) => lv.startDate <= dateKey && lv.endDate >= dateKey
+        );
+        if (matchingLeave) {
+          const dayWeight = matchingLeave.durationType === "Half Day" ? 0.5 : 1;
+          if (matchingLeave.leaveType === "LOP") {
+            unpaidLeaveDays += dayWeight;
+          } else {
+            paidLeaveDays += dayWeight;
+            if (dayWeight === 0.5 && (!isCurrentMonth || dateKey <= todayKey)) {
+              absentWorkingDays += 0.5;
+            }
+          }
+          continue;
+        }
+
+        // Count absent working days up to yesterday (current month) or end of month / LWD
+        if (!isCurrentMonth || dateKey < todayKey) {
+          absentWorkingDays++;
+        }
+      }
+
+      // Late & Early Logout Counters
+      const lateLoginsCount = monthLogs.filter((l) => l.isDelayed).length;
+      const totalLateMins = monthLogs.reduce((s, l) => s + (Number(l.delayedMinutes) || 0), 0);
+      const earlyLogoutsCount = monthLogs.filter((l) => l.isEarlyLogout).length;
+      const totalEarlyMins = monthLogs.reduce((s, l) => s + (Number(l.earlyLogoutMinutes) || 0), 0);
+      const totalOvertimeMins = monthLogs.reduce((s, l) => s + (Number(l.overtimeMinutes) || 0), 0);
+
+      // Policy Penalty LOP Days
+      let policyPenaltyLopDays = 0;
+      if (emp.policyMode === "auto_deduct" && (Number(emp.latePerHalfDay) || 0) > 0) {
+        const violations = lateLoginsCount + (emp.countEarlyTowardPenalty ? earlyLogoutsCount : 0);
+        policyPenaltyLopDays = Math.floor(violations / Number(emp.latePerHalfDay)) * 0.5;
+      }
+
+      const rawLop = preJoiningDays + postLwdDays + absentWorkingDays + unpaidLeaveDays + policyPenaltyLopDays;
+      const lopDays = Number(Math.min(daysInMonth, rawLop).toFixed(1));
+      const paidDays = Number(Math.max(0, daysInMonth - lopDays).toFixed(1));
+
+      // Pro-rated Salary Breakdown
+      const grossSalary = Number(emp.grossSalary) || 0;
+      const ratio = daysInMonth > 0 ? paidDays / daysInMonth : 0;
+
+      const basic = Math.round(grossSalary * ((Number(emp.basicPct) || 50) / 100) * ratio);
+      const hra = Math.round(grossSalary * ((Number(emp.hraPct) || 20) / 100) * ratio);
+      const transport = Math.round(grossSalary * ((Number(emp.transportPct) || 2) / 100) * ratio);
+      const otherAllowances = Math.round(grossSalary * ((Number(emp.otherPct) || 28) / 100) * ratio);
+      const incentive = paidDays > 0 ? (Number(emp.incentive) || 0) : 0;
+      const grossEarnings = basic + hra + transport + otherAllowances + incentive;
+
+      const professionalTax = paidDays > 0 ? (Number(emp.professionalTax) || 0) : 0;
+      const tds = paidDays > 0 ? (Number(emp.tds) || 0) : 0;
+      const grossDeductions = professionalTax + tds;
+      const netPay = Math.max(0, grossEarnings - grossDeductions);
+
+      return {
+        emp,
+        yearMonth,
+        monthLabel: formatMonthLabel(yearMonth),
+        daysInMonth,
+        workingDays,
+        presentDays,
+        paidLeaveDays,
+        lateLoginsCount,
+        totalLateMins,
+        earlyLogoutsCount,
+        totalEarlyMins,
+        totalOvertimeMins,
+        policyPenaltyLopDays,
+        paidDays,
+        lopDays,
+        resigned,
+        lwd,
+        lwdInMonth,
+        resignedBeforeMonth,
+        grossSalary,
+        basic,
+        hra,
+        transport,
+        otherAllowances,
+        incentive,
+        grossEarnings,
+        professionalTax,
+        tds,
+        grossDeductions,
+        netPay
+      };
+    }
+
+    function exportPayrollCsv(yearMonth) {
+      const headers = [
+        "Name of the Employee",
+        "Employee ID",
+        "Employment Status",
+        "Last Working Day",
+        "Designation",
+        "Date of Joining",
+        "No of Days in Month",
+        "No of working Days",
+        "Present Days",
+        "Paid Leaves",
+        "Late Logins Count",
+        "Total Late Mins",
+        "Early Logouts Count",
+        "Policy Penalty LOP Days",
+        "No of Days paid",
+        "Loss of pay in Days",
+        "Gross Salary / Pay Rs.",
+        "Basic",
+        "HRA",
+        "Transport Allowance",
+        "Other Allowances",
+        "Incentive",
+        "Gross Earnings",
+        "Professional Tax",
+        "TDS",
+        "Gross Deductions",
+        "Net Pay (Rs.)"
+      ];
+
+      const eligibleEmployees = state.employees.filter(
+        (e) => state.showPastResignedPayroll || !isResignedBeforeMonth(e, yearMonth)
+      );
+
+      const rows = eligibleEmployees.map((emp) => {
+        const p = computeEmployeePayroll(emp, yearMonth);
+        return [
+          p.emp.name,
+          p.emp.id,
+          p.emp.status || "Active",
+          p.lwd ? formatDateShort(p.lwd) : "-",
+          p.emp.designation,
+          formatDateShort(p.emp.dateOfJoining),
+          p.daysInMonth,
+          p.workingDays,
+          p.presentDays,
+          p.paidLeaveDays,
+          p.lateLoginsCount,
+          p.totalLateMins,
+          p.earlyLogoutsCount,
+          p.policyPenaltyLopDays,
+          p.paidDays,
+          p.lopDays,
+          p.grossSalary,
+          p.basic,
+          p.hra,
+          p.transport,
+          p.otherAllowances,
+          p.incentive,
+          p.grossEarnings,
+          p.professionalTax,
+          p.tds,
+          p.grossDeductions,
+          p.netPay
+        ];
+      });
+
+      const csvEscape = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const csvContent = [
+        headers.map(csvEscape).join(","),
+        ...rows.map((r) => r.map(csvEscape).join(","))
+      ].join("\n");
+
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Metawiz_Payroll_${yearMonth}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(`Exported Metawiz_Payroll_${yearMonth}.csv`, "success");
+    }
+
+    // =========================================================================
+    // 7. GPS-ONLY ATTENDANCE PUNCH LOGIC (NO SELFIE / CAMERA)
+    // =========================================================================
+    function getTodayLogFor(empId) {
+      const todayKey = getTodayKey();
+      return state.attendanceLogs.find((l) => l.empId === empId && l.dateKey === todayKey) || null;
+    }
+
+    async function executeGpsPunch(action) {
+      const emp = getCurrentUser();
+      const branch = getBranchForEmployee(emp);
+      if (!emp || !branch) return;
+
+      const radius = Number(branch.radiusMeters) || 100;
+      const dist = state.gps.distanceMeters;
+      const insideFence = dist !== null && dist <= radius;
+
+      if (action === "in" && !insideFence && !emp.wfhAllowed) {
+        showToast(`You must be within ${radius}m of ${branch.name} to clock in.`, "error");
+        return;
+      }
+
+      const now = new Date();
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      const shiftStartMins = timeToMins(emp.shiftStart || "09:30");
+      let shiftEndMins = timeToMins(emp.shiftEnd || "18:30");
+      if (emp.overnightShift && shiftEndMins <= shiftStartMins) {
+        shiftEndMins += 1440;
+      }
+
+      try {
+        if (action === "in") {
+          const grace = Number(emp.graceMinutes) || 0;
+          const isDelayed = nowMins > shiftStartMins + grace;
+          const delayedMinutes = isDelayed ? nowMins - shiftStartMins : 0;
+
+          const id = `LOG-${emp.id}-${getTodayKey()}`;
+          const isWfhPunch = emp.wfhAllowed && !insideFence;
+          const record = {
+            id,
+            empId: emp.id,
+            empName: emp.name,
+            branchId: branch.id,
+            branchName: isWfhPunch ? `${branch.name} (WFH)` : branch.name,
+            dateKey: getTodayKey(),
+            clockInTime: now.toISOString(),
+            clockOutTime: null,
+            clockInLat: state.gps.lat,
+            clockInLng: state.gps.lng,
+            clockOutLat: null,
+            clockOutLng: null,
+            clockInDistance: dist,
+            clockOutDistance: null,
+            isDelayed,
+            delayedMinutes,
+            isEarlyLogout: false,
+            earlyLogoutMinutes: 0,
+            overtimeMinutes: 0,
+            durationMinutes: null,
+            isSimulated: state.gps.mode !== "real",
+            gpsWarning: state.gps.warning,
+            source: isWfhPunch ? "WFH" : "Geofence",
+            createdAt: Date.now()
+          };
+
+          await saveRecord("attendanceLogs", id, record);
+          showToast(
+            isDelayed
+              ? `GPS Clock-In recorded • Delayed by ${delayedMinutes}m`
+              : `GPS Clock-In verified on time! (${dist ?? "--"}m)`,
+            isDelayed ? "warning" : "success"
+          );
+        } else {
+          const todayLog = getTodayLogFor(emp.id);
+          if (!todayLog) return;
+
+          const inDate = new Date(todayLog.clockInTime);
+          const durationMinutes = Math.max(0, Math.round((now - inDate) / 60000));
+
+          let effectiveOutMins = nowMins;
+          if (emp.overnightShift && effectiveOutMins < shiftStartMins) {
+            effectiveOutMins += 1440;
+          }
+
+          const earlyGrace = Number(emp.earlyLogoutGrace) || 0;
+          const isEarlyLogout = effectiveOutMins < (shiftEndMins - earlyGrace);
+          const earlyLogoutMinutes = isEarlyLogout ? (shiftEndMins - effectiveOutMins) : 0;
+          const overtimeMinutes = effectiveOutMins > shiftEndMins ? (effectiveOutMins - shiftEndMins) : 0;
+
+          const updates = {
+            clockOutTime: now.toISOString(),
+            clockOutLat: state.gps.lat,
+            clockOutLng: state.gps.lng,
+            clockOutDistance: dist,
+            isEarlyLogout,
+            earlyLogoutMinutes,
+            overtimeMinutes,
+            durationMinutes
+          };
+
+          await saveRecord("attendanceLogs", todayLog.id, updates);
+          showToast(
+            isEarlyLogout
+              ? `GPS Clock-Out recorded • Early logout by ${earlyLogoutMinutes}m`
+              : overtimeMinutes > 0
+                ? `GPS Clock-Out recorded • Overtime +${overtimeMinutes}m`
+                : "Shift completed! GPS Clock-Out saved.",
+            isEarlyLogout ? "warning" : "success"
+          );
+        }
+      } catch (err) {
+        console.error("GPS punch error:", err);
+        showToast("Could not save attendance punch.", "error");
+      } finally {
+        renderApp();
+      }
+    }
+
+    // =========================================================================
+    // 8. MODAL MANAGEMENT (PAY SLIP, EMPLOYEE, MARK RESIGNED, BRANCH, INSTALL)
+    // =========================================================================
+    function closeModal() {
+      const root = document.getElementById("modal-root");
+      root.classList.add("hidden");
+      root.innerHTML = "";
+    }
+
+    function openModal(html) {
+      const root = document.getElementById("modal-root");
+      root.innerHTML = html;
+      root.classList.remove("hidden");
+      refreshIcons();
+      root.onclick = (e) => {
+        if (e.target === root) closeModal();
+      };
+    }
+
+    /**
+     * Quick "Mark Resigned" Modal for Staff Directory Cards
+     */
+    function openMarkResignedModal(emp) {
+      if (!emp) return;
+      if (emp.id === state.sessionUserId) {
+        showToast("You cannot mark your own active admin account as resigned.", "error");
+        return;
+      }
+
+      openModal(`
+        <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h3 class="text-base font-extrabold text-rose-700">Mark Employee Resigned</h3>
+              <p class="text-xs text-slate-500">${escapeHtml(emp.name)} (${escapeHtml(emp.id)})</p>
+            </div>
+            <button id="modal-close-btn" type="button" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100">
+              <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+          </div>
+
+          <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-[11px] text-rose-800 leading-relaxed">
+            Marking as <strong>Resigned</strong> will immediately block app login for this employee while preserving all historical attendance logs and pay slips.
+          </div>
+
+          <form id="mark-resigned-form" class="space-y-3">
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Last Working Day (LWD)</label>
+              <input id="resign-lwd" type="date" value="${emp.lastWorkingDay || getTodayKey()}" required
+                class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Resignation Remarks (Optional)</label>
+              <textarea id="resign-remarks" rows="2" placeholder="e.g., Notice period completed / Personal reasons"
+                class="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm bg-white resize-none">${escapeHtml(emp.resignationRemarks || "")}</textarea>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 pt-1">
+              <button id="btn-cancel-resign" type="button" class="py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs">
+                Cancel
+              </button>
+              <button type="submit" class="py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md">
+                Confirm Resignation
+              </button>
+            </div>
+          </form>
+        </div>
+      `);
+
+      document.getElementById("modal-close-btn").onclick = closeModal;
+      document.getElementById("btn-cancel-resign").onclick = closeModal;
+      document.getElementById("mark-resigned-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const lwd = document.getElementById("resign-lwd").value;
+        const remarks = document.getElementById("resign-remarks").value.trim();
+        await saveRecord("employees", emp.id, {
+          status: "Resigned",
+          lastWorkingDay: lwd,
+          resignationRemarks: remarks
+        });
+        showToast(`${emp.name} marked as Resigned (LWD: ${formatDateShort(lwd)})`, "warning");
+        closeModal();
+        renderApp();
+      };
+    }
+
+    /**
+     * Exact Metawiz Technology Pvt Limited Pay Slip Modal (with Resigned LWD Badge support)
+     */
+    function openPaySlipModal(empId, yearMonth) {
+      const emp = state.employees.find((e) => e.id === empId);
+      if (!emp) return;
+      const p = computeEmployeePayroll(emp, yearMonth);
+
+      openModal(`
+        <div class="bg-white w-full max-w-2xl rounded-t-3xl sm:rounded-3xl p-4 sm:p-6 shadow-2xl space-y-4 max-h-[94vh] overflow-y-auto">
+          <div class="flex items-center justify-between no-print">
+            <h3 class="text-sm font-extrabold text-slate-800">Pay Slip Preview — ${escapeHtml(p.monthLabel)}</h3>
+            <div class="flex items-center gap-2">
+              <button id="btn-print-payslip" type="button" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm">
+                <i data-lucide="printer" class="w-4 h-4"></i>
+                <span>Print / Save PDF</span>
+              </button>
+              <button id="modal-close-btn" type="button" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100">
+                <i data-lucide="x" class="w-5 h-5"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Printable Metawiz Pay Slip Container -->
+          <div id="payslip-print-container" class="bg-white border-2 border-slate-800 rounded-xl p-4 sm:p-6 text-slate-900 space-y-3">
+            <!-- Header with Metawiz Brand & Rajajinagar Address -->
+            <div class="flex items-center gap-3 border-b border-slate-300 pb-3">
+              <div class="shrink-0 flex flex-col items-center">
+                <svg class="w-12 h-10" viewBox="0 0 64 48" fill="none">
+                  <path d="M6 42L20 8L32 28L44 8L58 42H46L40 26L32 40L24 26L18 42H6Z" fill="#2563eb"/>
+                  <path d="M20 8L32 28L38 18L26 8H20Z" fill="#1d4ed8"/>
+                </svg>
+                <span class="text-[9px] font-extrabold tracking-widest text-blue-700 -mt-1">METAWIZ</span>
+              </div>
+              <div class="flex-1 text-center sm:text-left">
+                <h2 class="text-lg sm:text-xl font-extrabold underline decoration-2 underline-offset-4 text-slate-900">
+                  ${escapeHtml(COMPANY.name)}
+                </h2>
+                <p class="text-[11px] text-slate-700 mt-1 leading-snug">${escapeHtml(COMPANY.addressLine)}</p>
+              </div>
+            </div>
+
+            <!-- Pay Slip Month Banner + Optional Resigned Badge -->
+            <div class="flex flex-wrap items-center justify-center gap-2 py-1">
+              <span class="text-sm font-extrabold underline underline-offset-4">Pay Slip for the month ${escapeHtml(p.monthLabel)}</span>
+              ${p.resigned ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-800 border border-rose-300">Resigned (LWD: ${p.lwd ? formatDateShort(p.lwd) : "N/A"})</span>` : ""}
+            </div>
+
+            <!-- Employee & Attendance Summary Grid -->
+            <table class="w-full border-collapse border border-slate-800 text-xs">
+              <tbody>
+                <tr>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold w-1/4 bg-slate-50">Name of the Employee</td>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold w-1/4">${escapeHtml(p.emp.name)}</td>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold w-1/4 bg-slate-50">No of Days in Month</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right font-semibold w-1/4 tabular-nums">${p.daysInMonth}</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold bg-slate-50" rowspan="2">Designation</td>
+                  <td class="border border-slate-800 px-2.5 py-2 font-semibold" rowspan="2">${escapeHtml(p.emp.designation)}</td>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold bg-slate-50">No of working Days</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right font-semibold tabular-nums">${p.workingDays}</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold bg-slate-50">No of Days paid</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right font-extrabold tabular-nums">${p.paidDays}</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold bg-slate-50" rowspan="2">Date of Joining</td>
+                  <td class="border border-slate-800 px-2.5 py-2 font-semibold" rowspan="2">
+                    ${formatDateShort(p.emp.dateOfJoining)}
+                    ${p.resigned && p.lwd ? `<div class="text-[10px] text-rose-700 font-bold mt-0.5">LWD: ${formatDateShort(p.lwd)}</div>` : ""}
+                  </td>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold bg-slate-50">Loss of pay in Days</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right font-semibold tabular-nums">${p.lopDays}</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold bg-slate-50">Gross Salary / Pay Rs.</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right font-extrabold tabular-nums">${formatINR(p.grossSalary)}</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <!-- Earnings vs Deductions Table -->
+            <table class="w-full border-collapse border border-slate-800 text-xs mt-3">
+              <thead>
+                <tr class="bg-slate-100">
+                  <th colspan="2" class="border border-slate-800 px-2.5 py-2 text-center font-extrabold">EARNINGS (Rs.)</th>
+                  <th colspan="2" class="border border-slate-800 px-2.5 py-2 text-center font-extrabold">DEDUCTIONS (Rs.)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold text-center w-1/3">Basic</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right tabular-nums w-1/6">${formatINR(p.basic)}</td>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold text-center w-1/3" rowspan="2">Professional Tax</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right tabular-nums w-1/6" rowspan="2">${formatINR(p.professionalTax)}</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold text-center">HRA</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right tabular-nums">${formatINR(p.hra)}</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold text-center">Transport Allowance</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right tabular-nums">${formatINR(p.transport)}</td>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold text-center" rowspan="2">TDS</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right tabular-nums" rowspan="2">${formatINR(p.tds)}</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold text-center">Other Allowances</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right tabular-nums">${formatINR(p.otherAllowances)}</td>
+                </tr>
+                <tr>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold text-center">Incentive</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right tabular-nums">${formatINR(p.incentive)}</td>
+                  <td class="border border-slate-800 px-2.5 py-2 font-bold text-center" rowspan="2">Gross Deductions</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right font-extrabold tabular-nums" rowspan="2">${formatINR(p.grossDeductions)}</td>
+                </tr>
+                <tr class="bg-slate-50">
+                  <td class="border border-slate-800 px-2.5 py-2 font-extrabold text-center">Gross Earnings</td>
+                  <td class="border border-slate-800 px-2.5 py-2 text-right font-extrabold tabular-nums">${formatINR(p.grossEarnings)}</td>
+                </tr>
+                <tr class="bg-indigo-50/70">
+                  <td class="border border-slate-800 px-2.5 py-2.5 font-extrabold text-center text-sm">Net Pay (Rs.)</td>
+                  <td class="border border-slate-800 px-2.5 py-2.5 text-right font-extrabold text-sm tabular-nums">${formatINR(p.netPay)}</td>
+                  <td colspan="2" class="border border-slate-800 px-2.5 py-2 text-[10px] text-slate-600">
+                    Present: ${p.presentDays}d • Paid Leaves: ${p.paidLeaveDays}d • Late: ${p.lateLoginsCount} (${p.totalLateMins}m) • Penalty LOP: ${p.policyPenaltyLopDays}d
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+
+            <p class="text-center text-[11px] text-slate-600 pt-2">
+              This is a computer generated slip, hence no signature is required.
+            </p>
+          </div>
+        </div>
+      `);
+
+      document.getElementById("modal-close-btn").onclick = closeModal;
+      document.getElementById("btn-print-payslip").onclick = () => window.print();
+    }
+
+    /**
+     * Full Per-Employee Configuration Modal (Add / Edit Employee + Resigned Status)
+     */
+    function openEmployeeModal(existingEmp = null) {
+      const isEdit = !!existingEmp;
+      const e = existingEmp || {
+        id: `MW${String(state.employees.length + 1).padStart(3, "0")}`,
+        pin: "1111",
+        name: "",
+        role: "employee",
+        status: "Active",
+        lastWorkingDay: "",
+        resignationRemarks: "",
+        designation: "",
+        dateOfJoining: getTodayKey(),
+        branchId: state.branches[0]?.id || "BR-HQ",
+        wfhAllowed: false,
+        shiftStart: "10:00",
+        shiftEnd: "19:00",
+        overnightShift: false,
+        graceMinutes: 15,
+        weekOffs: [0, 6],
+        policyMode: "auto_deduct",
+        latePerHalfDay: 3,
+        earlyLogoutGrace: 10,
+        countEarlyTowardPenalty: true,
+        leaveQuotas: { CL: 12, SL: 8, EL: 15, CompOff: 0 },
+        halfDayAllowed: true,
+        grossSalary: 50000,
+        basicPct: 50,
+        hraPct: 20,
+        transportPct: 2,
+        otherPct: 28,
+        professionalTax: 200,
+        tds: 0,
+        incentive: 0
+      };
+
+      const empStatus = e.status || "Active";
+      const weekOffSet = new Set(e.weekOffs || [0, 6]);
+      const branchOptions = state.branches.map((b) =>
+        `<option value="${escapeHtml(b.id)}" ${b.id === e.branchId ? "selected" : ""}>${escapeHtml(b.name)}</option>`
+      ).join("");
+
+      openModal(`
+        <div class="bg-white w-full max-w-xl rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl max-h-[92vh] overflow-y-auto space-y-4">
+          <div class="flex items-center justify-between sticky top-0 bg-white pb-2 border-b border-slate-100 z-10">
+            <div>
+              <h3 class="text-base font-extrabold text-slate-900">${isEdit ? "Edit Employee Configuration" : "Add New Employee"}</h3>
+              <p class="text-xs text-slate-500">Configure status, shift rules, late policy, leaves & payroll master</p>
+            </div>
+            <button id="modal-close-btn" type="button" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100">
+              <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+          </div>
+
+          <form id="employee-config-form" class="space-y-5">
+            <!-- 1. Basic, Access & Employment Status -->
+            <div class="space-y-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70">
+              <h4 class="text-xs font-extrabold text-indigo-700 uppercase tracking-wider">1. Basic, Access & Status</h4>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Employee ID</label>
+                  <input id="emp-id" type="text" value="${escapeHtml(e.id)}" ${isEdit ? "readonly" : ""} required
+                    class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm uppercase ${isEdit ? "bg-slate-100 text-slate-500" : "bg-white"}" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">4-Digit PIN</label>
+                  <input id="emp-pin" type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" value="${escapeHtml(e.pin)}" required
+                    class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Full Name</label>
+                  <input id="emp-name" type="text" value="${escapeHtml(e.name)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Designation</label>
+                  <input id="emp-desig" type="text" value="${escapeHtml(e.designation)}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+              </div>
+              <div class="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Date of Joining</label>
+                  <input id="emp-doj" type="date" value="${escapeHtml(e.dateOfJoining)}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Role</label>
+                  <select id="emp-role" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white">
+                    <option value="employee" ${e.role === "employee" ? "selected" : ""}>Employee</option>
+                    <option value="admin" ${e.role === "admin" ? "selected" : ""}>Manager / Admin</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Employment Status</label>
+                  <select id="emp-status" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-xs sm:text-sm bg-white font-bold">
+                    <option value="Active" ${empStatus === "Active" ? "selected" : ""}>Active</option>
+                    <option value="Resigned" ${empStatus === "Resigned" ? "selected" : ""}>Resigned</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Resignation Details (Shown dynamically when Status = Resigned) -->
+              <div id="emp-resign-fields" class="${empStatus === "Resigned" ? "" : "hidden"} p-3 rounded-xl bg-rose-50 border border-rose-200 space-y-2.5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label class="block text-[11px] font-bold text-rose-800 mb-1">Last Working Day (LWD)</label>
+                    <input id="emp-lwd" type="date" value="${escapeHtml(e.lastWorkingDay || "")}" ${empStatus === "Resigned" ? "required" : ""}
+                      class="w-full px-3 py-2 rounded-xl border border-rose-300 text-sm bg-white" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-rose-800 mb-1">Resignation Remarks (Optional)</label>
+                    <input id="emp-resign-remarks" type="text" value="${escapeHtml(e.resignationRemarks || "")}" placeholder="e.g., Notice completed"
+                      class="w-full px-3 py-2 rounded-xl border border-rose-300 text-sm bg-white" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Assigned Branch</label>
+                  <select id="emp-branch" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">${branchOptions}</select>
+                </div>
+                <label class="flex items-center gap-2.5 pt-3 sm:pt-4 cursor-pointer">
+                  <input id="emp-wfh" type="checkbox" ${e.wfhAllowed ? "checked" : ""} class="w-4 h-4 accent-indigo-600 rounded" />
+                  <span class="text-xs font-semibold text-slate-700">Allow WFH / Remote Clock-In</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- 2. Shift Rules -->
+            <div class="space-y-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70">
+              <h4 class="text-xs font-extrabold text-indigo-700 uppercase tracking-wider">2. Shift Rules</h4>
+              <div class="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Shift Start</label>
+                  <input id="emp-shift-start" type="time" value="${e.shiftStart}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Shift End</label>
+                  <input id="emp-shift-end" type="time" value="${e.shiftEnd}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Grace (Mins)</label>
+                  <input id="emp-grace" type="number" min="0" max="60" value="${e.graceMinutes}" required class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+              </div>
+              <label class="flex items-center gap-2.5 cursor-pointer">
+                <input id="emp-overnight" type="checkbox" ${e.overnightShift ? "checked" : ""} class="w-4 h-4 accent-indigo-600 rounded" />
+                <span class="text-xs font-semibold text-slate-700">Overnight Shift (crosses midnight)</span>
+              </label>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1.5">Weekly Off Days</label>
+                <div class="flex flex-wrap gap-1.5">
+                  ${DAY_NAMES.map((dn, idx) => `
+                    <label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold cursor-pointer">
+                      <input type="checkbox" class="emp-weekoff accent-indigo-600" value="${idx}" ${weekOffSet.has(idx) ? "checked" : ""} />
+                      <span>${dn}</span>
+                    </label>
+                  `).join("")}
+                </div>
+              </div>
+            </div>
+
+            <!-- 3. Late Login & Early Logout Policy -->
+            <div class="space-y-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70">
+              <h4 class="text-xs font-extrabold text-indigo-700 uppercase tracking-wider">3. Late Login & Early Logout Policy</h4>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Policy Mode</label>
+                  <select id="emp-policy-mode" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm bg-white">
+                    <option value="auto_deduct" ${e.policyMode === "auto_deduct" ? "selected" : ""}>Auto-Deduct LOP</option>
+                    <option value="track_only" ${e.policyMode === "track_only" ? "selected" : ""}>Track Only</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Lates per 0.5d LOP</label>
+                  <input id="emp-late-penalty" type="number" min="1" max="15" value="${e.latePerHalfDay}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Early Out Grace (m)</label>
+                  <input id="emp-early-grace" type="number" min="0" max="60" value="${e.earlyLogoutGrace}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+              </div>
+              <label class="flex items-center gap-2.5 cursor-pointer">
+                <input id="emp-count-early" type="checkbox" ${e.countEarlyTowardPenalty ? "checked" : ""} class="w-4 h-4 accent-indigo-600 rounded" />
+                <span class="text-xs font-semibold text-slate-700">Count Early Logouts toward LOP Penalty</span>
+              </label>
+            </div>
+
+            <!-- 4. Leave Structure -->
+            <div class="space-y-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70">
+              <h4 class="text-xs font-extrabold text-indigo-700 uppercase tracking-wider">4. Leave Structure (Annual Quotas)</h4>
+              <div class="grid grid-cols-4 gap-2">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">CL</label>
+                  <input id="emp-cl" type="number" min="0" value="${e.leaveQuotas?.CL ?? 12}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">SL</label>
+                  <input id="emp-sl" type="number" min="0" value="${e.leaveQuotas?.SL ?? 8}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">EL</label>
+                  <input id="emp-el" type="number" min="0" value="${e.leaveQuotas?.EL ?? 15}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Comp-Off</label>
+                  <input id="emp-co" type="number" min="0" value="${e.leaveQuotas?.CompOff ?? 0}" class="w-full px-2.5 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+              </div>
+              <label class="flex items-center gap-2.5 cursor-pointer">
+                <input id="emp-halfday" type="checkbox" ${e.halfDayAllowed ? "checked" : ""} class="w-4 h-4 accent-indigo-600 rounded" />
+                <span class="text-xs font-semibold text-slate-700">Allow Half-Day Leave Applications</span>
+              </label>
+            </div>
+
+            <!-- 5. Payroll Master -->
+            <div class="space-y-3 bg-slate-50 p-3.5 rounded-2xl border border-slate-200/70">
+              <h4 class="text-xs font-extrabold text-indigo-700 uppercase tracking-wider">5. Payroll Master (Monthly Rs.)</h4>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Monthly Gross Salary (₹)</label>
+                  <input id="emp-gross" type="number" min="0" value="${e.grossSalary}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white font-bold" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Monthly Incentive (₹)</label>
+                  <input id="emp-incentive" type="number" min="0" value="${e.incentive || 0}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+              </div>
+              <div class="grid grid-cols-4 gap-2">
+                <div>
+                  <label class="block text-[10px] font-semibold text-slate-600 mb-1">Basic %</label>
+                  <input id="emp-basic-pct" type="number" min="0" max="100" value="${e.basicPct ?? 50}" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-slate-600 mb-1">HRA %</label>
+                  <input id="emp-hra-pct" type="number" min="0" max="100" value="${e.hraPct ?? 20}" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-slate-600 mb-1">Transp. %</label>
+                  <input id="emp-trans-pct" type="number" min="0" max="100" value="${e.transportPct ?? 2}" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[10px] font-semibold text-slate-600 mb-1">Other %</label>
+                  <input id="emp-other-pct" type="number" min="0" max="100" value="${e.otherPct ?? 28}" class="w-full px-2 py-2 rounded-xl border border-slate-300 text-xs bg-white" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Professional Tax (₹)</label>
+                  <input id="emp-pt" type="number" min="0" value="${e.professionalTax ?? 200}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-1">Monthly TDS (₹)</label>
+                  <input id="emp-tds" type="number" min="0" value="${e.tds ?? 0}" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white" />
+                </div>
+              </div>
+            </div>
+
+            <button type="submit" class="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-md">
+              ${isEdit ? "Update Employee Profile" : "Save New Employee"}
+            </button>
+          </form>
+        </div>
+      `);
+
+      document.getElementById("modal-close-btn").onclick = closeModal;
+
+      // Dynamically show/hide Resignation fields
+      const statusSel = document.getElementById("emp-status");
+      const resignBox = document.getElementById("emp-resign-fields");
+      const lwdInput = document.getElementById("emp-lwd");
+      statusSel.onchange = () => {
+        const isRes = statusSel.value === "Resigned";
+        resignBox.classList.toggle("hidden", !isRes);
+        lwdInput.required = isRes;
+        if (isRes && !lwdInput.value) lwdInput.value = getTodayKey();
+      };
+
+      document.getElementById("employee-config-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const empId = document.getElementById("emp-id").value.trim().toUpperCase();
+        if (!isEdit && state.employees.some((x) => x.id === empId)) {
+          showToast(`Employee ID ${empId} already exists.`, "error");
+          return;
+        }
+        const statusVal = statusSel.value;
+        if (empId === state.sessionUserId && statusVal === "Resigned") {
+          showToast("You cannot mark your own active admin account as Resigned.", "error");
+          return;
+        }
+
+        const weekOffs = Array.from(document.querySelectorAll(".emp-weekoff:checked")).map((c) => Number(c.value));
+        const payload = {
+          id: empId,
+          pin: document.getElementById("emp-pin").value.trim(),
+          name: document.getElementById("emp-name").value.trim(),
+          designation: document.getElementById("emp-desig").value.trim(),
+          dateOfJoining: document.getElementById("emp-doj").value,
+          role: document.getElementById("emp-role").value,
+          status: statusVal,
+          lastWorkingDay: statusVal === "Resigned" ? (lwdInput.value || getTodayKey()) : "",
+          resignationRemarks: statusVal === "Resigned" ? document.getElementById("emp-resign-remarks").value.trim() : "",
+          branchId: document.getElementById("emp-branch").value,
+          wfhAllowed: document.getElementById("emp-wfh").checked,
+          shiftStart: document.getElementById("emp-shift-start").value,
+          shiftEnd: document.getElementById("emp-shift-end").value,
+          overnightShift: document.getElementById("emp-overnight").checked,
+          graceMinutes: Number(document.getElementById("emp-grace").value) || 0,
+          weekOffs,
+          policyMode: document.getElementById("emp-policy-mode").value,
+          latePerHalfDay: Number(document.getElementById("emp-late-penalty").value) || 3,
+          earlyLogoutGrace: Number(document.getElementById("emp-early-grace").value) || 0,
+          countEarlyTowardPenalty: document.getElementById("emp-count-early").checked,
+          leaveQuotas: {
+            CL: Number(document.getElementById("emp-cl").value) || 0,
+            SL: Number(document.getElementById("emp-sl").value) || 0,
+            EL: Number(document.getElementById("emp-el").value) || 0,
+            CompOff: Number(document.getElementById("emp-co").value) || 0
+          },
+          halfDayAllowed: document.getElementById("emp-halfday").checked,
+          grossSalary: Number(document.getElementById("emp-gross").value) || 0,
+          basicPct: Number(document.getElementById("emp-basic-pct").value) || 50,
+          hraPct: Number(document.getElementById("emp-hra-pct").value) || 20,
+          transportPct: Number(document.getElementById("emp-trans-pct").value) || 2,
+          otherPct: Number(document.getElementById("emp-other-pct").value) || 28,
+          professionalTax: Number(document.getElementById("emp-pt").value) || 0,
+          tds: Number(document.getElementById("emp-tds").value) || 0,
+          incentive: Number(document.getElementById("emp-incentive").value) || 0
+        };
+
+        await saveRecord("employees", empId, payload);
+        showToast(isEdit ? `Updated ${payload.name}` : `Added ${payload.name} (${empId})`, "success");
+        closeModal();
+        renderApp();
+      };
+    }
+
+    /**
+     * Add / Edit Office Branch Modal
+     */
+    function openBranchModal(existing = null) {
+      const b = existing || {
+        id: `BR-${Date.now().toString().slice(-4)}`,
+        name: "",
+        lat: 13.0012,
+        lng: 77.5543,
+        radiusMeters: 100,
+        address: ""
+      };
+
+      openModal(`
+        <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-slate-900">${existing ? "Edit Branch Geofence" : "Add Office Branch"}</h3>
+            <button id="modal-close-btn" type="button" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100">
+              <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+          </div>
+          <form id="branch-form" class="space-y-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Branch Name</label>
+              <input id="br-name" type="text" value="${escapeHtml(b.name)}" required placeholder="e.g., Rajajinagar HQ" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Address</label>
+              <input id="br-addr" type="text" value="${escapeHtml(b.address)}" required placeholder="Street, Area, City" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <div class="flex items-center justify-between pt-1">
+              <span class="text-xs font-bold text-indigo-700">GPS Coordinates</span>
+              <button id="btn-cap-branch-gps" type="button" class="text-[11px] font-bold bg-indigo-50 text-indigo-700 px-2.5 py-1.5 rounded-xl hover:bg-indigo-100">
+                Use My Current GPS
+              </button>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Latitude</label>
+                <input id="br-lat" type="number" step="any" value="${b.lat}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Longitude</label>
+                <input id="br-lng" type="number" step="any" value="${b.lng}" required class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm tabular-nums" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Geofence Radius (Meters)</label>
+              <input id="br-rad" type="number" min="25" max="2000" value="${b.radiusMeters}" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm" />
+            </div>
+            <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">
+              Save Branch
+            </button>
+          </form>
+        </div>
+      `);
+
+      document.getElementById("modal-close-btn").onclick = closeModal;
+      document.getElementById("btn-cap-branch-gps").onclick = () => {
+        if (!navigator.geolocation) return showToast("GPS unsupported on this browser.", "error");
+        showToast("Acquiring current GPS coordinates...", "info");
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            document.getElementById("br-lat").value = pos.coords.latitude.toFixed(6);
+            document.getElementById("br-lng").value = pos.coords.longitude.toFixed(6);
+            showToast("Locked current GPS coordinates!", "success");
+          },
+          () => showToast("GPS permission denied.", "error"),
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      };
+
+      document.getElementById("branch-form").onsubmit = async (ev) => {
+        ev.preventDefault();
+        const payload = {
+          id: b.id,
+          name: document.getElementById("br-name").value.trim(),
+          address: document.getElementById("br-addr").value.trim(),
+          lat: parseFloat(document.getElementById("br-lat").value),
+          lng: parseFloat(document.getElementById("br-lng").value),
+          radiusMeters: parseInt(document.getElementById("br-rad").value, 10) || 100
+        };
+        await saveRecord("branches", payload.id, payload);
+        showToast(`Saved branch ${payload.name}`, "success");
+        closeModal();
+        renderApp();
+      };
+    }
+
+    /**
+     * PWA "Install on Phone" Helper Modal (iOS & Android)
+     */
+    function openInstallGuideModal() {
+      openModal(`
+        <div class="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-extrabold text-slate-900">Install Metawiz HR on Phone</h3>
+            <button id="modal-close-btn" type="button" class="p-2 rounded-xl text-slate-400 hover:bg-slate-100">
+              <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+          </div>
+          <div class="space-y-3 text-xs text-slate-700">
+            <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <p class="font-extrabold text-slate-900 flex items-center gap-1.5">
+                <i data-lucide="smartphone" class="w-4 h-4 text-indigo-600"></i>
+                iPhone / iPad (iOS Safari)
+              </p>
+              <ol class="list-decimal list-inside space-y-1 text-slate-600">
+                <li>Open this app link in <strong>Safari</strong>.</li>
+                <li>Tap the <strong>Share</strong> icon (square with upward arrow) at the bottom.</li>
+                <li>Scroll down and tap <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</li>
+              </ol>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <p class="font-extrabold text-slate-900 flex items-center gap-1.5">
+                <i data-lucide="smartphone" class="w-4 h-4 text-emerald-600"></i>
+                Android (Google Chrome)
+              </p>
+              <ol class="list-decimal list-inside space-y-1 text-slate-600">
+                <li>Open this app link in <strong>Chrome</strong>.</li>
+                <li>Tap the <strong>three-dot menu (⋮)</strong> in the top-right corner.</li>
+                <li>Tap <strong>Install App</strong> or <strong>Add to Home screen</strong>.</li>
+              </ol>
+            </div>
+          </div>
+          <button id="btn-close-install" type="button" class="w-full py-3 rounded-2xl bg-indigo-600 text-white font-bold text-sm">Got It</button>
+        </div>
+      `);
+      document.getElementById("modal-close-btn").onclick = closeModal;
+      document.getElementById("btn-close-install").onclick = closeModal;
+    }
+
+    // =========================================================================
+    // 9. RENDERING ENGINE (LOGIN SCREEN + AUTHENTICATED EMPLOYEE / MANAGER UI)
+    // =========================================================================
+    function renderApp() {
+      const root = document.getElementById("app-root");
+      if (!state.initialized) return;
+
+      const user = getCurrentUser();
+      if (!user) {
+        root.innerHTML = renderLoginScreen();
+        bindLoginEvents();
+        refreshIcons();
+        return;
+      }
+
+      const isAdmin = user.role === "admin";
+      const pendingLeaves = state.leaveRequests.filter((l) => l.status === "Pending").length;
+      const pendingRegs = state.regularizationRequests.filter((r) => r.status === "Pending").length;
+      const totalPending = pendingLeaves + pendingRegs;
+
+      const navItems = isAdmin
+        ? [
+            { id: "approvals", label: "Approvals", icon: "check-circle-2", badge: totalPending },
+            { id: "team", label: "Team Logs", icon: "clipboard-list" },
+            { id: "staff", label: "Staff", icon: "users" },
+            { id: "payroll", label: "Payroll", icon: "indian-rupee" },
+            { id: "branches", label: "Settings", icon: "map-pin" }
+          ]
+        : [
+            { id: "clock", label: "Clock", icon: "map-pin" },
+            { id: "history", label: "History", icon: "calendar-check" },
+            { id: "leaves", label: "Leaves", icon: "palmtree" },
+            { id: "reg", label: "Regularize", icon: "file-edit" },
+            { id: "payslip", label: "Pay Slip", icon: "receipt" }
+          ];
+
+      if (!navItems.some((n) => n.id === state.activeTab)) {
+        state.activeTab = navItems[0].id;
+      }
+
+      let bodyHtml = "";
+      if (isAdmin) {
+        const overviewStrip = renderManagerOverviewKpis(totalPending);
+        if (state.activeTab === "approvals") bodyHtml = overviewStrip + renderManagerApprovals();
+        else if (state.activeTab === "team") bodyHtml = renderManagerTeamLogs();
+        else if (state.activeTab === "staff") bodyHtml = renderManagerStaff();
+        else if (state.activeTab === "branches") bodyHtml = renderManagerBranchesAndHolidays();
+        else bodyHtml = renderManagerPayroll();
+      } else {
+        if (state.activeTab === "clock") bodyHtml = renderEmployeeClock(user);
+        else if (state.activeTab === "history") bodyHtml = renderEmployeeHistory(user);
+        else if (state.activeTab === "leaves") bodyHtml = renderEmployeeLeaves(user);
+        else if (state.activeTab === "reg") bodyHtml = renderEmployeeRegularization(user);
+        else bodyHtml = renderEmployeePayslipTab(user);
+      }
+
+      root.innerHTML = `
+        <!-- Top Enterprise Header -->
+        <header class="bg-indigo-900 text-white px-4 pb-3.5 safe-top shadow-md sticky top-0 z-30">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-9 h-9 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center font-extrabold text-xs shrink-0">
+                ${getInitials(user.name)}
+              </div>
+              <div class="min-w-0 leading-tight">
+                <div class="flex items-center gap-1.5">
+                  <span class="font-bold text-sm truncate">${escapeHtml(user.name)}</span>
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md ${isAdmin ? "bg-amber-400 text-slate-900" : "bg-indigo-700 text-indigo-100"}">
+                    ${isAdmin ? "ADMIN" : escapeHtml(user.id)}
+                  </span>
+                </div>
+                <p class="text-[11px] text-indigo-200 truncate">${escapeHtml(COMPANY.shortName)}</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button id="btn-install-app" type="button" title="Install on Phone" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-indigo-100 transition">
+                <i data-lucide="smartphone" class="w-4 h-4"></i>
+              </button>
+              <button id="btn-logout" type="button" title="Sign Out" class="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-rose-500/80 text-white text-xs font-bold flex items-center gap-1 transition">
+                <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                <span class="hidden sm:inline">Logout</span>
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <!-- Main Scrollable Body -->
+        <main class="flex-1 overflow-y-auto px-4 py-4 pb-24 space-y-4">
+          ${bodyHtml}
+        </main>
+
+        <!-- Bottom Mobile Navigation -->
+        <nav class="bg-white/95 backdrop-blur-md border-t border-slate-200 px-1.5 pt-1.5 safe-bottom fixed sm:sticky bottom-0 left-0 right-0 z-30 w-full max-w-2xl mx-auto">
+          <div class="grid grid-cols-5 gap-0.5">
+            ${navItems.map((item) => {
+              const active = state.activeTab === item.id;
+              return `
+                <button type="button" data-nav="${item.id}" class="nav-btn relative flex flex-col items-center justify-center py-1.5 rounded-2xl transition ${active ? "text-indigo-700 bg-indigo-50" : "text-slate-500 hover:text-slate-700"}">
+                  <div class="relative">
+                    <i data-lucide="${item.icon}" class="w-5 h-5"></i>
+                    ${item.badge > 0 ? `<span class="absolute -top-1.5 -right-2.5 bg-rose-500 text-white text-[9px] font-extrabold px-1.5 rounded-full leading-4">${item.badge}</span>` : ""}
+                  </div>
+                  <span class="text-[10px] mt-0.5 ${active ? "font-extrabold" : "font-medium"}">${item.label}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </nav>
+      `;
+
+      bindAuthenticatedEvents();
+      updateLiveClock();
+      refreshIcons();
+    }
+
+    // -------------------------------------------------------------------------
+    // SCREEN 0: ROLE-LOCKED LOGIN (Employee ID + 4-Digit PIN + Resigned Block)
+    // -------------------------------------------------------------------------
+    function renderLoginScreen() {
+      return `
+        <div class="flex-1 flex flex-col justify-between p-6 bg-gradient-to-b from-indigo-950 via-indigo-900 to-slate-900 text-white">
+          <div class="flex items-center justify-between pt-2">
+            <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/10 text-indigo-200 border border-white/15">
+              ${useCloud ? "Cloud Sync Active" : "Session Mode"}
+            </span>
+            <button id="btn-install-login" type="button" class="text-[11px] font-bold text-indigo-200 hover:text-white flex items-center gap-1 bg-white/10 px-3 py-1.5 rounded-full">
+              <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+              <span>Install on Phone</span>
+            </button>
+          </div>
+
+          <div class="my-auto py-6 space-y-6 max-w-sm mx-auto w-full">
+            <!-- Brand Header -->
+            <div class="text-center space-y-2">
+              <div class="w-16 h-16 mx-auto rounded-2xl bg-white flex items-center justify-center shadow-xl">
+                <svg class="w-11 h-9" viewBox="0 0 64 48" fill="none">
+                  <path d="M6 42L20 8L32 28L44 8L58 42H46L40 26L32 40L24 26L18 42H6Z" fill="#2563eb"/>
+                  <path d="M20 8L32 28L38 18L26 8H20Z" fill="#1d4ed8"/>
+                </svg>
+              </div>
+              <h1 class="text-xl font-extrabold tracking-tight">${escapeHtml(COMPANY.shortName)}</h1>
+              <p class="text-xs text-indigo-200/90">GPS Attendance & Payroll Portal</p>
+            </div>
+
+            <!-- Login Form Card -->
+            <form id="login-form" class="bg-white text-slate-900 rounded-3xl p-5 shadow-2xl space-y-4">
+              ${state.loginError ? `
+                <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-start gap-2">
+                  <i data-lucide="shield-alert" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i>
+                  <span>${escapeHtml(state.loginError)}</span>
+                </div>
+              ` : ""}
+
+              <div>
+                <label for="login-emp-id" class="block text-xs font-bold text-slate-600 mb-1">Employee ID</label>
+                <input id="login-emp-id" type="text" required autocomplete="username" placeholder="e.g., MW001 or ADMIN01"
+                  class="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm font-semibold uppercase focus:outline-none focus:ring-2 focus:ring-indigo-600" />
+              </div>
+              <div>
+                <label for="login-pin" class="block text-xs font-bold text-slate-600 mb-1">4-Digit Security PIN</label>
+                <input id="login-pin" type="password" inputmode="numeric" maxlength="4" required autocomplete="current-password" placeholder="••••"
+                  class="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-sm font-bold tracking-[0.4em] focus:outline-none focus:ring-2 focus:ring-indigo-600" />
+              </div>
+              <button type="submit" class="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-extrabold text-sm shadow-lg shadow-indigo-200 transition">
+                Sign In Securely
+              </button>
+
+              <!-- Quick Fill Demo Credentials -->
+              <div class="pt-2 border-t border-slate-100 space-y-2">
+                <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider text-center">Quick Fill Demo Credentials</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <button type="button" data-fill-id="ADMIN01" data-fill-pin="1234" class="demo-fill-btn py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-[11px] font-bold transition">
+                    Admin (ADMIN01)
+                  </button>
+                  <button type="button" data-fill-id="MW001" data-fill-pin="1111" class="demo-fill-btn py-2 px-2.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-[11px] font-bold transition">
+                    Employee (MW001)
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <p class="text-[10px] text-center text-indigo-300/80 leading-relaxed">
+            ${escapeHtml(COMPANY.addressLine)}
+          </p>
+        </div>
+      `;
+    }
+
+    function bindLoginEvents() {
+      document.getElementById("btn-install-login")?.addEventListener("click", openInstallGuideModal);
+      document.querySelectorAll(".demo-fill-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.getElementById("login-emp-id").value = btn.dataset.fillId;
+          document.getElementById("login-pin").value = btn.dataset.fillPin;
+        });
+      });
+
+      document.getElementById("login-form")?.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const empId = document.getElementById("login-emp-id").value.trim().toUpperCase();
+        const pin = document.getElementById("login-pin").value.trim();
+        const found = state.employees.find((emp) => emp.id.toUpperCase() === empId && emp.pin === pin);
+
+        if (!found) {
+          state.loginError = "Invalid Employee ID or 4-digit PIN.";
+          showToast(state.loginError, "error");
+          renderApp();
+          return;
+        }
+
+        // Strict Login Blocking for Resigned Employees
+        if (isEmployeeResigned(found)) {
+          const lwdStr = found.lastWorkingDay ? formatDateShort(found.lastWorkingDay) : "N/A";
+          state.loginError = `Access denied: Marked as Resigned (LWD: ${lwdStr}). Contact HR.`;
+          showToast(state.loginError, "error");
+          renderApp();
+          return;
+        }
+
+        state.loginError = null;
+        state.sessionUserId = found.id;
+        state.activeTab = found.role === "admin" ? "approvals" : "clock";
+        updateGpsDistance();
+        showToast(`Welcome, ${found.name}!`, "success");
+        renderApp();
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // EMPLOYEE VIEW 1: GPS-ONLY GEOFENCED CLOCK-IN / CLOCK-OUT
+    // -------------------------------------------------------------------------
+    function renderEmployeeClock(emp) {
+      const branch = getBranchForEmployee(emp);
+      const todayLog = getTodayLogFor(emp.id);
+      const radius = Number(branch?.radiusMeters) || 100;
+      const dist = state.gps.distanceMeters;
+      const insideFence = dist !== null && dist <= radius;
+      const canClockIn = insideFence || emp.wfhAllowed;
+
+      const monthPayroll = computeEmployeePayroll(emp, getCurrentYearMonth());
+
+      let btnHtml = "";
+      if (!todayLog) {
+        btnHtml = `
+          <button id="btn-gps-clock-in" type="button" ${!canClockIn ? "disabled" : ""}
+            class="w-full py-4 rounded-2xl font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2 ${
+              canClockIn
+                ? "bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white"
+                : "bg-slate-200 text-slate-400 cursor-not-allowed shadow-none"
+            }">
+            <i data-lucide="map-pin" class="w-5 h-5"></i>
+            <span>${canClockIn ? (insideFence ? "Clock In (GPS Verified)" : "WFH Clock In (GPS Logged)") : `Move Within ${radius}m to Clock In`}</span>
+          </button>
+        `;
+      } else if (!todayLog.clockOutTime) {
+        btnHtml = `
+          <button id="btn-gps-clock-out" type="button"
+            class="w-full py-4 rounded-2xl font-extrabold text-sm bg-rose-600 hover:bg-rose-700 active:scale-[0.98] text-white shadow-md transition flex items-center justify-center gap-2">
+            <i data-lucide="log-out" class="w-5 h-5"></i>
+            <span>Clock Out (GPS Verified)</span>
+          </button>
+        `;
+      } else {
+        btnHtml = `
+          <div class="w-full py-3.5 px-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold text-center">
+            Today's shift completed • Worked ${formatMinsToHours(todayLog.durationMinutes)}
+          </div>
+        `;
+      }
+
+      return `
+        <!-- Live Clock & GPS Geofence Card -->
+        <section class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200/80 space-y-4">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <p id="live-date-el" class="text-[11px] font-bold text-slate-400 uppercase tracking-wide"></p>
+              <div id="live-clock-el" class="text-3xl font-extrabold text-slate-900 tabular-nums mt-0.5">--:--:--</div>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${
+              !todayLog ? "bg-slate-100 text-slate-600" : !todayLog.clockOutTime ? "bg-emerald-100 text-emerald-700" : "bg-indigo-100 text-indigo-700"
+            }">
+              ${!todayLog ? "Not Clocked In" : !todayLog.clockOutTime ? "On Duty" : "Shift Done"}
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 rounded-xl px-3.5 py-2.5 border border-slate-100">
+            <span class="text-slate-500 font-medium">Your Shift ${emp.overnightShift ? "(Overnight)" : ""}</span>
+            <span class="font-bold text-slate-800">${format24To12(emp.shiftStart)} – ${format24To12(emp.shiftEnd)} <span class="text-slate-400 font-normal">(+${emp.graceMinutes}m grace)</span></span>
+          </div>
+
+          <!-- GPS Geofence Radar Box -->
+          <div class="rounded-2xl p-3.5 border ${canClockIn ? "bg-emerald-50/70 border-emerald-200" : "bg-rose-50/70 border-rose-200"} space-y-2">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span class="relative flex h-3 w-3">
+                  <span class="gps-pulse absolute inline-flex h-full w-full rounded-full ${canClockIn ? "bg-emerald-400" : "bg-rose-400"}"></span>
+                  <span class="relative inline-flex rounded-full h-3 w-3 ${canClockIn ? "bg-emerald-600" : "bg-rose-600"}"></span>
+                </span>
+                <span class="text-xs font-extrabold ${canClockIn ? "text-emerald-800" : "text-rose-800"}">
+                  ${insideFence ? `Inside ${radius}m Geofence` : emp.wfhAllowed ? "WFH Remote Mode Enabled" : `Outside ${radius}m Range`}
+                </span>
+              </div>
+              <span class="text-sm font-extrabold tabular-nums ${canClockIn ? "text-emerald-700" : "text-rose-700"}">
+                ${dist !== null ? `${dist}m` : "..."}
+              </span>
+            </div>
+            <div class="text-[11px] text-slate-600 space-y-0.5">
+              <p>Branch: <strong>${escapeHtml(branch?.name || "HQ")}</strong> • ${escapeHtml(state.gps.statusText)}</p>
+              ${state.gps.lat != null && state.gps.lng != null ? `<p class="font-mono text-[10px] text-slate-500">GPS: ${state.gps.lat}, ${state.gps.lng}</p>` : ""}
+            </div>
+            ${state.gps.warning ? `<p class="text-[10px] font-semibold text-amber-800 bg-amber-100/80 px-2.5 py-1.5 rounded-lg">${escapeHtml(state.gps.warning)}</p>` : ""}
+            ${state.gps.error ? `<p class="text-[10px] font-semibold text-rose-800 bg-white px-2.5 py-1.5 rounded-lg border border-rose-200">${escapeHtml(state.gps.error)}</p>` : ""}
+          </div>
+
+          ${btnHtml}
+
+          <!-- Today's GPS Punch Summary -->
+          <div class="grid grid-cols-2 gap-3">
+            <div class="bg-slate-50 rounded-2xl p-3 border border-slate-100">
+              <p class="text-[10px] font-bold text-slate-400 uppercase">Clock In</p>
+              <p class="text-sm font-extrabold text-slate-900 mt-0.5">${todayLog ? formatIsoTime(todayLog.clockInTime) : "--:--"}</p>
+              ${todayLog?.isDelayed ? `<span class="text-[10px] font-bold text-amber-700">Late +${todayLog.delayedMinutes}m</span>` : todayLog ? `<span class="text-[10px] font-bold text-emerald-700">On Time (${todayLog.clockInDistance ?? "--"}m)</span>` : `<span class="text-[10px] text-slate-400">Pending</span>`}
+            </div>
+            <div class="bg-slate-50 rounded-2xl p-3 border border-slate-100">
+              <p class="text-[10px] font-bold text-slate-400 uppercase">Clock Out</p>
+              <p class="text-sm font-extrabold text-slate-900 mt-0.5">${todayLog?.clockOutTime ? formatIsoTime(todayLog.clockOutTime) : "--:--"}</p>
+              ${todayLog?.isEarlyLogout ? `<span class="text-[10px] font-bold text-rose-700">Early -${todayLog.earlyLogoutMinutes}m</span>` : todayLog?.overtimeMinutes > 0 ? `<span class="text-[10px] font-bold text-indigo-700">OT +${todayLog.overtimeMinutes}m</span>` : todayLog?.clockOutTime ? `<span class="text-[10px] font-bold text-emerald-700">Completed</span>` : `<span class="text-[10px] text-slate-400">Pending</span>`}
+            </div>
+          </div>
+        </section>
+
+        <!-- GPS Test Selector -->
+        <section class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200/80 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xs font-extrabold text-slate-800 uppercase tracking-wider">GPS Test Simulator</h2>
+              <p class="text-[11px] text-slate-500">Simulated punches are tagged [Simulated] in audit logs</p>
+            </div>
+            ${state.gps.mode === "real" ? `<button id="btn-gps-refresh" type="button" class="text-xs font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg">Refresh</button>` : ""}
+          </div>
+          <div class="grid grid-cols-3 gap-1.5 bg-slate-100 p-1 rounded-2xl">
+            <button type="button" data-gps="sim_inside" class="gps-sel-btn py-2 rounded-xl text-[11px] font-bold ${state.gps.mode === "sim_inside" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"}">Inside (45m)</button>
+            <button type="button" data-gps="sim_outside" class="gps-sel-btn py-2 rounded-xl text-[11px] font-bold ${state.gps.mode === "sim_outside" ? "bg-white text-rose-700 shadow-sm" : "text-slate-600"}">Outside (250m)</button>
+            <button type="button" data-gps="real" class="gps-sel-btn py-2 rounded-xl text-[11px] font-bold ${state.gps.mode === "real" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}">Real GPS</button>
+          </div>
+        </section>
+
+        <!-- Monthly KPI Summary -->
+        <section class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          ${kpiTile("Present Days", monthPayroll.presentDays, "emerald")}
+          ${kpiTile("Late Logins", monthPayroll.lateLoginsCount, "amber")}
+          ${kpiTile("Early Logouts", monthPayroll.earlyLogoutsCount, "rose")}
+          ${kpiTile("Total Late Mins", `${monthPayroll.totalLateMins}m`, "indigo")}
+        </section>
+      `;
+    }
+
+    function kpiTile(label, val, tone) {
+      const dot = { emerald: "bg-emerald-500", amber: "bg-amber-500", rose: "bg-rose-500", indigo: "bg-indigo-600", slate: "bg-slate-400" }[tone] || "bg-slate-500";
+      return `
+        <div class="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200/80">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-semibold text-slate-500 truncate">${label}</span>
+            <span class="w-2 h-2 rounded-full shrink-0 ${dot}"></span>
+          </div>
+          <p class="text-xl font-extrabold text-slate-900 mt-1 tabular-nums">${val}</p>
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // EMPLOYEE VIEW 2: ATTENDANCE HISTORY & GPS AUDIT TRAIL (NO SELFIE)
+    // -------------------------------------------------------------------------
+    function renderEmployeeHistory(emp) {
+      const logs = state.attendanceLogs.filter((l) => l.empId === emp.id);
+      return `
+        <section class="space-y-3">
+          <div class="flex items-center justify-between">
+            <h1 class="text-lg font-extrabold text-slate-900">My Attendance History</h1>
+            <span class="text-xs font-bold text-slate-500">${logs.length} punches</span>
+          </div>
+          ${logs.length === 0
+            ? `<div class="bg-white rounded-3xl p-8 text-center text-slate-400 text-sm border border-slate-200">No attendance logs yet.</div>`
+            : logs.map((l) => renderAttendanceCard(l, false)).join("")
+          }
+        </section>
+      `;
+    }
+
+    function renderAttendanceCard(l, showEmpName) {
+      const coords = l.clockInLat != null && l.clockInLng != null
+        ? `${Number(l.clockInLat).toFixed(4)}, ${Number(l.clockInLng).toFixed(4)}`
+        : null;
+
+      return `
+        <article class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 space-y-2.5">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center font-extrabold text-xs shrink-0">
+                ${getInitials(l.empName)}
+              </div>
+              <div>
+                ${showEmpName ? `<p class="text-xs font-extrabold text-indigo-700">${escapeHtml(l.empName)} <span class="text-slate-400 font-semibold">(${escapeHtml(l.empId)})</span></p>` : ""}
+                <h3 class="text-sm font-bold text-slate-900">${formatDateReadable(l.dateKey)}</h3>
+                <p class="text-[10px] text-slate-500">
+                  ${escapeHtml(l.branchName || "HQ")} • ${l.clockInDistance != null ? `${l.clockInDistance}m` : "--"}
+                  ${coords ? ` • <span class="font-mono">${coords}</span>` : ""}
+                </p>
+              </div>
+            </div>
+            <div class="flex flex-wrap justify-end gap-1">
+              ${l.isSimulated ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-700">[Simulated]</span>` : ""}
+              ${l.source === "Regularized" ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-700">Regularized</span>` : ""}
+              ${l.isDelayed ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">Late +${l.delayedMinutes}m</span>` : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">On Time</span>`}
+              ${l.isEarlyLogout ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">Early -${l.earlyLogoutMinutes}m</span>` : ""}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 bg-slate-50 rounded-xl p-2 text-center border border-slate-100 text-xs">
+            <div><span class="block text-[10px] text-slate-400 font-semibold">IN</span><strong>${formatIsoTime(l.clockInTime)}</strong></div>
+            <div class="border-x border-slate-200"><span class="block text-[10px] text-slate-400 font-semibold">OUT</span><strong>${l.clockOutTime ? formatIsoTime(l.clockOutTime) : "Active"}</strong></div>
+            <div><span class="block text-[10px] text-slate-400 font-semibold">HOURS</span><strong>${formatMinsToHours(l.durationMinutes)}</strong></div>
+          </div>
+        </article>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // EMPLOYEE VIEW 3: LEAVE BALANCES & APPLICATION
+    // -------------------------------------------------------------------------
+    function renderEmployeeLeaves(emp) {
+      const balances = computeLeaveBalances(emp);
+      const myLeaves = state.leaveRequests.filter((l) => l.empId === emp.id);
+      const today = getTodayKey();
+
+      return `
+        <section class="space-y-4">
+          <h1 class="text-lg font-extrabold text-slate-900">Leave Balances & Apply</h1>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            ${balances.map((b) => `
+              <div class="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-sm">
+                <p class="text-[11px] font-bold text-indigo-700">${b.label}</p>
+                <p class="text-xl font-extrabold text-slate-900 mt-1 tabular-nums">${b.remaining} <span class="text-[11px] font-medium text-slate-400">/ ${b.opening}</span></p>
+                <p class="text-[10px] text-slate-500">Used: ${b.used}d</p>
+              </div>
+            `).join("")}
+          </div>
+
+          <form id="emp-leave-form" class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200/80 space-y-3">
+            <h2 class="text-xs font-extrabold text-slate-800 uppercase tracking-wider">New Leave Application</h2>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Leave Type</label>
+                <select id="lv-type" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white">
+                  <option value="CL">Casual Leave (CL)</option>
+                  <option value="SL">Sick Leave (SL)</option>
+                  <option value="EL">Earned Leave (EL)</option>
+                  <option value="CompOff">Comp-Off</option>
+                  <option value="LOP">Unpaid / LOP</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Duration</label>
+                <select id="lv-duration" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white">
+                  <option value="Full Day">Full Day</option>
+                  ${emp.halfDayAllowed ? `<option value="Half Day">Half Day (0.5d)</option>` : ""}
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Start Date</label>
+                <input id="lv-start" type="date" value="${today}" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">End Date</label>
+                <input id="lv-end" type="date" value="${today}" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Reason</label>
+              <textarea id="lv-reason" rows="2" required placeholder="Reason for leave..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm resize-none"></textarea>
+            </div>
+            <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">
+              Submit Leave Request
+            </button>
+          </form>
+
+          <div class="space-y-2.5">
+            <h2 class="text-xs font-extrabold text-slate-500 uppercase tracking-wider">My Requests (${myLeaves.length})</h2>
+            ${myLeaves.length === 0
+              ? `<div class="bg-white rounded-2xl p-6 text-center text-slate-400 text-xs border border-slate-200">No leave requests yet.</div>`
+              : myLeaves.map((lv) => renderLeaveCard(lv, false)).join("")
+            }
+          </div>
+        </section>
+      `;
+    }
+
+    function renderLeaveCard(lv, actionable) {
+      const badge = { Pending: "bg-amber-100 text-amber-800", Approved: "bg-emerald-100 text-emerald-800", Rejected: "bg-rose-100 text-rose-800" }[lv.status] || "bg-slate-100 text-slate-700";
+      return `
+        <article class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 space-y-2">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              ${actionable ? `<p class="text-xs font-extrabold text-indigo-700">${escapeHtml(lv.empName)} (${escapeHtml(lv.empId)})</p>` : ""}
+              <h3 class="text-sm font-bold text-slate-900">${escapeHtml(lv.leaveType)} • ${escapeHtml(lv.durationType || "Full Day")} (${lv.days}d)</h3>
+              <p class="text-[11px] text-slate-500">${formatDateReadable(lv.startDate)}${lv.endDate !== lv.startDate ? ` → ${formatDateReadable(lv.endDate)}` : ""}</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${badge}">${escapeHtml(lv.status)}</span>
+          </div>
+          <p class="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100">${escapeHtml(lv.reason)}</p>
+          ${actionable && lv.status === "Pending" ? `
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button type="button" data-lv-id="${lv.id}" data-lv-act="Rejected" class="lv-action-btn py-2.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold text-xs">Reject</button>
+              <button type="button" data-lv-id="${lv.id}" data-lv-act="Approved" class="lv-action-btn py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs">Approve</button>
+            </div>
+          ` : ""}
+        </article>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // EMPLOYEE VIEW 4: MISSED PUNCH / REGULARIZATION REQUESTS
+    // -------------------------------------------------------------------------
+    function renderEmployeeRegularization(emp) {
+      const myRegs = state.regularizationRequests.filter((r) => r.empId === emp.id);
+      return `
+        <section class="space-y-4">
+          <h1 class="text-lg font-extrabold text-slate-900">Punch Regularization</h1>
+          <form id="emp-reg-form" class="bg-white rounded-3xl p-4 shadow-sm border border-slate-200/80 space-y-3">
+            <h2 class="text-xs font-extrabold text-slate-800 uppercase tracking-wider">Request Attendance Correction</h2>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Date</label>
+                <input id="reg-date" type="date" value="${getTodayKey()}" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Requested Time</label>
+                <input id="reg-time" type="time" value="${emp.shiftEnd || "19:00"}" required class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Issue Type</label>
+              <select id="reg-type" class="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white">
+                <option value="Missed Clock-In">Missed Clock-In</option>
+                <option value="Missed Clock-Out">Missed Clock-Out</option>
+                <option value="GPS Glitch">GPS Glitch / Network Issue</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">Reason</label>
+              <textarea id="reg-reason" rows="2" required placeholder="Explain the missed punch or GPS issue..." class="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm resize-none"></textarea>
+            </div>
+            <button type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm">
+              Submit Regularization Request
+            </button>
+          </form>
+
+          <div class="space-y-2.5">
+            <h2 class="text-xs font-extrabold text-slate-500 uppercase tracking-wider">My Regularizations (${myRegs.length})</h2>
+            ${myRegs.length === 0
+              ? `<div class="bg-white rounded-2xl p-6 text-center text-slate-400 text-xs border border-slate-200">No regularization requests submitted.</div>`
+              : myRegs.map((r) => renderRegCard(r, false)).join("")
+            }
+          </div>
+        </section>
+      `;
+    }
+
+    function renderRegCard(r, actionable) {
+      const badge = { Pending: "bg-amber-100 text-amber-800", Approved: "bg-emerald-100 text-emerald-800", Rejected: "bg-rose-100 text-rose-800" }[r.status] || "bg-slate-100 text-slate-700";
+      return `
+        <article class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 space-y-2">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              ${actionable ? `<p class="text-xs font-extrabold text-indigo-700">${escapeHtml(r.empName)} (${escapeHtml(r.empId)})</p>` : ""}
+              <h3 class="text-sm font-bold text-slate-900">${escapeHtml(r.type)} • ${format24To12(r.requestedTime)}</h3>
+              <p class="text-[11px] text-slate-500">${formatDateReadable(r.dateKey)}</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${badge}">${escapeHtml(r.status)}</span>
+          </div>
+          <p class="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100">${escapeHtml(r.reason)}</p>
+          ${actionable && r.status === "Pending" ? `
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <button type="button" data-reg-id="${r.id}" data-reg-act="Rejected" class="reg-action-btn py-2.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 font-bold text-xs">Reject</button>
+              <button type="button" data-reg-id="${r.id}" data-reg-act="Approved" class="reg-action-btn py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs">Approve & Update Log</button>
+            </div>
+          ` : ""}
+        </article>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // EMPLOYEE VIEW 5: MY PAY SLIP
+    // -------------------------------------------------------------------------
+    function renderEmployeePayslipTab(emp) {
+      const p = computeEmployeePayroll(emp, state.selectedPayrollMonth);
+      return `
+        <section class="space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <h1 class="text-lg font-extrabold text-slate-900">My Pay Slip</h1>
+            <input id="payroll-month-picker" type="month" value="${state.selectedPayrollMonth}" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+          </div>
+
+          <div class="bg-white rounded-3xl p-5 shadow-sm border border-slate-200/80 space-y-4">
+            <div class="flex items-center justify-between">
+              <div>
+                <p class="text-xs font-semibold text-slate-500">Estimated Net Pay (${p.monthLabel})</p>
+                <p class="text-3xl font-extrabold text-indigo-700 mt-0.5 tabular-nums">${formatINR(p.netPay)}</p>
+              </div>
+              <span class="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200">
+                ${p.paidDays} / ${p.daysInMonth} Days Paid
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5 text-xs bg-slate-50 p-3.5 rounded-2xl border border-slate-100">
+              <div><span class="text-slate-500">Gross Earnings:</span> <strong class="block text-slate-900">${formatINR(p.grossEarnings)}</strong></div>
+              <div><span class="text-slate-500">Gross Deductions:</span> <strong class="block text-rose-700">${formatINR(p.grossDeductions)}</strong></div>
+              <div><span class="text-slate-500">Present Days:</span> <strong class="block text-slate-900">${p.presentDays}d</strong></div>
+              <div><span class="text-slate-500">LOP Days:</span> <strong class="block text-amber-700">${p.lopDays}d (Penalty: ${p.policyPenaltyLopDays}d)</strong></div>
+            </div>
+
+            <button id="btn-open-my-payslip" type="button" data-emp-id="${emp.id}" class="w-full py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md">
+              <i data-lucide="file-text" class="w-4 h-4"></i>
+              <span>View / Print Metawiz Pay Slip</span>
+            </button>
+          </div>
+        </section>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // MANAGER OVERVIEW KPIS STRIP
+    // -------------------------------------------------------------------------
+    function renderManagerOverviewKpis(totalPending) {
+      const todayKey = getTodayKey();
+      const activeCount = state.employees.filter((e) => !isEmployeeResigned(e)).length;
+      const resignedCount = state.employees.filter((e) => isEmployeeResigned(e)).length;
+      const todayLogs = state.attendanceLogs.filter((l) => l.dateKey === todayKey);
+      const presentToday = todayLogs.length;
+      const lateToday = todayLogs.filter((l) => l.isDelayed).length;
+
+      return `
+        <section class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          ${kpiTile("Active Staff", activeCount, "indigo")}
+          ${kpiTile("Present Today", presentToday, "emerald")}
+          ${kpiTile("Late Today", lateToday, "amber")}
+          ${kpiTile("Pending", totalPending, "rose")}
+          ${kpiTile("Resigned", resignedCount, "slate")}
+        </section>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // MANAGER VIEW 1: UNIFIED APPROVALS HUB (LEAVES + REGULARIZATIONS)
+    // -------------------------------------------------------------------------
+    function renderManagerApprovals() {
+      const pLeaves = state.leaveRequests.filter((l) => l.status === "Pending");
+      const pRegs = state.regularizationRequests.filter((r) => r.status === "Pending");
+
+      return `
+        <section class="space-y-4">
+          <h1 class="text-lg font-extrabold text-slate-900">Approvals Hub</h1>
+
+          <div class="grid grid-cols-2 gap-2 bg-slate-200/70 p-1 rounded-2xl">
+            <button type="button" data-appr-tab="leaves" class="appr-tab-btn py-2.5 rounded-xl text-xs font-extrabold transition ${state.approvalSubTab === "leaves" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}">
+              Leaves (${pLeaves.length})
+            </button>
+            <button type="button" data-appr-tab="regularizations" class="appr-tab-btn py-2.5 rounded-xl text-xs font-extrabold transition ${state.approvalSubTab === "regularizations" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}">
+              Regularizations (${pRegs.length})
+            </button>
+          </div>
+
+          ${state.approvalSubTab === "leaves"
+            ? `<div class="space-y-3">
+                ${pLeaves.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-slate-400 text-xs border border-slate-200">No pending leave approvals.</div>` : pLeaves.map((l) => renderLeaveCard(l, true)).join("")}
+                ${state.leaveRequests.filter((l) => l.status !== "Pending").slice(0, 6).map((l) => renderLeaveCard(l, false)).join("")}
+              </div>`
+            : `<div class="space-y-3">
+                ${pRegs.length === 0 ? `<div class="bg-white rounded-3xl p-8 text-center text-slate-400 text-xs border border-slate-200">No pending regularization requests.</div>` : pRegs.map((r) => renderRegCard(r, true)).join("")}
+                ${state.regularizationRequests.filter((r) => r.status !== "Pending").slice(0, 6).map((r) => renderRegCard(r, false)).join("")}
+              </div>`
+          }
+        </section>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // MANAGER VIEW 2: TEAM ATTENDANCE & GPS AUDIT LOGS
+    // -------------------------------------------------------------------------
+    function renderManagerTeamLogs() {
+      let logs = state.attendanceLogs;
+      if (state.teamEmployeeFilter !== "all") {
+        logs = logs.filter((l) => l.empId === state.teamEmployeeFilter);
+      }
+      if (state.teamLogFilter === "delayed") logs = logs.filter((l) => l.isDelayed);
+      else if (state.teamLogFilter === "early") logs = logs.filter((l) => l.isEarlyLogout);
+      else if (state.teamLogFilter === "flagged") logs = logs.filter((l) => l.isSimulated || l.gpsWarning);
+
+      return `
+        <section class="space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <h1 class="text-lg font-extrabold text-slate-900">Team Attendance Logs</h1>
+            <select id="team-emp-filter" class="px-2.5 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-bold">
+              <option value="all">All Staff</option>
+              ${state.employees.map((e) => `<option value="${e.id}" ${state.teamEmployeeFilter === e.id ? "selected" : ""}>${escapeHtml(e.name)}${isEmployeeResigned(e) ? " (Resigned)" : ""}</option>`).join("")}
+            </select>
+          </div>
+
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
+            ${["all", "delayed", "early", "flagged"].map((f) => `
+              <button type="button" data-team-filter="${f}" class="team-filter-btn shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold ${state.teamLogFilter === f ? "bg-indigo-600 text-white" : "bg-white border border-slate-200 text-slate-600"}">
+                ${f === "all" ? "All" : f === "delayed" ? "Late Logins" : f === "early" ? "Early Out" : "Simulated / Flagged"}
+              </button>
+            `).join("")}
+          </div>
+
+          <div class="space-y-3">
+            ${logs.length === 0
+              ? `<div class="bg-white rounded-3xl p-8 text-center text-slate-400 text-xs border border-slate-200">No logs matching this filter.</div>`
+              : logs.slice(0, 40).map((l) => renderAttendanceCard(l, true)).join("")
+            }
+          </div>
+        </section>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // MANAGER VIEW 3: STAFF MANAGEMENT (ACTIVE / RESIGNED FILTERS + QUICK ACTIONS)
+    // -------------------------------------------------------------------------
+    function renderManagerStaff() {
+      const activeCount = state.employees.filter((e) => !isEmployeeResigned(e)).length;
+      const resignedCount = state.employees.filter((e) => isEmployeeResigned(e)).length;
+      const q = state.staffSearch.toLowerCase();
+
+      const filtered = state.employees.filter((e) => {
+        const st = e.status || "Active";
+        if (state.staffStatusFilter !== "all" && st !== state.staffStatusFilter) return false;
+        return e.name.toLowerCase().includes(q) || e.id.toLowerCase().includes(q) || (e.designation || "").toLowerCase().includes(q);
+      });
+
+      return `
+        <section class="space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <h1 class="text-lg font-extrabold text-slate-900">Staff Directory (${state.employees.length})</h1>
+            <button id="btn-add-emp" type="button" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm">
+              <i data-lucide="user-plus" class="w-4 h-4"></i>
+              <span>Add Employee</span>
+            </button>
+          </div>
+
+          <!-- Status Filter Tabs: All / Active / Resigned -->
+          <div class="grid grid-cols-3 gap-1.5 bg-slate-200/70 p-1 rounded-2xl">
+            <button type="button" data-staff-status="all" class="staff-status-btn py-2 rounded-xl text-xs font-extrabold transition ${state.staffStatusFilter === "all" ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600"}">
+              All (${state.employees.length})
+            </button>
+            <button type="button" data-staff-status="Active" class="staff-status-btn py-2 rounded-xl text-xs font-extrabold transition ${state.staffStatusFilter === "Active" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"}">
+              Active (${activeCount})
+            </button>
+            <button type="button" data-staff-status="Resigned" class="staff-status-btn py-2 rounded-xl text-xs font-extrabold transition ${state.staffStatusFilter === "Resigned" ? "bg-white text-rose-700 shadow-sm" : "text-slate-600"}">
+              Resigned (${resignedCount})
+            </button>
+          </div>
+
+          <input id="staff-search-input" type="search" value="${escapeHtml(state.staffSearch)}" placeholder="Search by name, ID, or designation..."
+            class="w-full px-3.5 py-2.5 rounded-2xl border border-slate-300 bg-white text-sm" />
+
+          <div class="space-y-3">
+            ${filtered.length === 0
+              ? `<div class="bg-white rounded-3xl p-8 text-center text-slate-400 text-xs border border-slate-200">No employees match this filter.</div>`
+              : filtered.map((emp) => {
+                  const br = getBranchForEmployee(emp);
+                  const resigned = isEmployeeResigned(emp);
+                  return `
+                    <article class="bg-white rounded-2xl p-4 shadow-sm border ${resigned ? "border-rose-200 bg-rose-50/20" : "border-slate-200/80"} space-y-2.5">
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <h3 class="text-sm font-extrabold text-slate-900">${escapeHtml(emp.name)}</h3>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">${escapeHtml(emp.id)}</span>
+                            ${emp.role === "admin" ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Admin</span>` : ""}
+                            ${resigned
+                              ? `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">Resigned • LWD ${emp.lastWorkingDay ? formatDateShort(emp.lastWorkingDay) : "N/A"}</span>`
+                              : `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">Active</span>`
+                            }
+                          </div>
+                          <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(emp.designation)} • Joined ${formatDateShort(emp.dateOfJoining)}</p>
+                          ${resigned && emp.resignationRemarks ? `<p class="text-[11px] text-rose-700 mt-1">Remarks: ${escapeHtml(emp.resignationRemarks)}</p>` : ""}
+                        </div>
+                        <button type="button" data-edit-emp="${emp.id}" class="edit-emp-btn px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-xs font-bold shrink-0">
+                          Edit
+                        </button>
+                      </div>
+
+                      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] bg-slate-50 p-2.5 rounded-xl border border-slate-100 text-slate-600">
+                        <div><strong>Shift:</strong> ${emp.shiftStart}–${emp.shiftEnd} (+${emp.graceMinutes}m)</div>
+                        <div><strong>Policy:</strong> ${emp.policyMode === "auto_deduct" ? `${emp.latePerHalfDay} lates = 0.5d LOP` : "Track Only"}</div>
+                        <div><strong>Gross:</strong> ${formatINR(emp.grossSalary)}</div>
+                        <div class="col-span-2 sm:col-span-3 text-[10px] text-slate-500">
+                          Branch: <strong>${escapeHtml(br?.name || "HQ")}</strong> ${emp.wfhAllowed ? "• WFH Allowed" : ""} • Leaves: CL ${emp.leaveQuotas?.CL ?? 0}, SL ${emp.leaveQuotas?.SL ?? 0}, EL ${emp.leaveQuotas?.EL ?? 0}
+                        </div>
+                      </div>
+
+                      <!-- Quick Status Actions -->
+                      ${emp.id !== state.sessionUserId ? `
+                        <div class="flex justify-end gap-2 pt-0.5">
+                          ${resigned
+                            ? `<button type="button" data-reactivate-emp="${emp.id}" class="reactivate-emp-btn px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1">
+                                <i data-lucide="user-check" class="w-3.5 h-3.5"></i>
+                                <span>Reactivate</span>
+                              </button>`
+                            : `<button type="button" data-resign-emp="${emp.id}" class="resign-emp-btn px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1">
+                                <i data-lucide="user-x" class="w-3.5 h-3.5"></i>
+                                <span>Mark Resigned</span>
+                              </button>`
+                          }
+                        </div>
+                      ` : ""}
+                    </article>
+                  `;
+                }).join("")
+            }
+          </div>
+        </section>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // MANAGER VIEW 4: MULTI-BRANCH GEOFENCES & HOLIDAY CALENDAR
+    // -------------------------------------------------------------------------
+    function renderManagerBranchesAndHolidays() {
+      return `
+        <section class="space-y-5">
+          <!-- Branches Section -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <h1 class="text-lg font-extrabold text-slate-900">Office Branches</h1>
+              <button id="btn-add-branch" type="button" class="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold flex items-center gap-1">
+                <i data-lucide="plus" class="w-4 h-4"></i> Add Branch
+              </button>
+            </div>
+            <div class="space-y-2.5">
+              ${state.branches.map((b) => `
+                <article class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200/80 flex items-start justify-between gap-2">
+                  <div class="space-y-1">
+                    <h3 class="text-sm font-extrabold text-slate-900">${escapeHtml(b.name)}</h3>
+                    <p class="text-xs text-slate-500">${escapeHtml(b.address)}</p>
+                    <p class="text-[11px] font-mono text-indigo-700">${b.lat}, ${b.lng} • <strong>${b.radiusMeters}m radius</strong></p>
+                  </div>
+                  <button type="button" data-edit-branch="${b.id}" class="edit-branch-btn px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold shrink-0">Edit</button>
+                </article>
+              `).join("")}
+            </div>
+          </div>
+
+          <!-- Holiday Calendar Section -->
+          <div class="space-y-3">
+            <h2 class="text-base font-extrabold text-slate-900">Company Holiday Calendar</h2>
+            <form id="holiday-form" class="bg-white rounded-2xl p-3.5 shadow-sm border border-slate-200/80 grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input id="hol-date" type="date" required class="px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+              <input id="hol-name" type="text" required placeholder="Holiday name (e.g., Ugadi)" class="px-3 py-2 rounded-xl border border-slate-300 text-xs" />
+              <button type="submit" class="py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold">Add Holiday</button>
+            </form>
+            <div class="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden">
+              ${state.holidays.map((h) => `
+                <div class="px-4 py-2.5 flex items-center justify-between text-xs">
+                  <div>
+                    <span class="font-bold text-slate-900">${escapeHtml(h.name)}</span>
+                    <span class="text-slate-500 ml-2">${formatDateReadable(h.date)}</span>
+                  </div>
+                  <button type="button" data-del-hol="${h.id}" class="del-hol-btn text-rose-500 hover:text-rose-700 p-1">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        </section>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // MANAGER VIEW 5: PAYROLL ENGINE, LWD PRO-RATING, CSV EXPORT & PAY SLIPS
+    // -------------------------------------------------------------------------
+    function renderManagerPayroll() {
+      const hiddenPastResignedCount = state.employees.filter((e) => isResignedBeforeMonth(e, state.selectedPayrollMonth)).length;
+      const visibleEmployees = state.employees.filter(
+        (e) => state.showPastResignedPayroll || !isResignedBeforeMonth(e, state.selectedPayrollMonth)
+      );
+
+      const payrollList = visibleEmployees.map((e) => computeEmployeePayroll(e, state.selectedPayrollMonth));
+      const totalNet = payrollList.reduce((s, p) => s + p.netPay, 0);
+      const totalLop = payrollList.reduce((s, p) => s + p.lopDays, 0);
+      const totalLate = payrollList.reduce((s, p) => s + p.lateLoginsCount, 0);
+
+      return `
+        <section class="space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h1 class="text-lg font-extrabold text-slate-900">Monthly Payroll</h1>
+              <p class="text-xs text-slate-500">Auto-computed from GPS logs, leaves, DOJ/LWD & policies</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <input id="payroll-month-picker" type="month" value="${state.selectedPayrollMonth}" class="px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold" />
+              <button id="btn-export-csv" type="button" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                <span>Export CSV</span>
+              </button>
+            </div>
+          </div>
+
+          ${hiddenPastResignedCount > 0 ? `
+            <label class="flex items-center justify-between gap-2 bg-white px-3.5 py-2.5 rounded-2xl border border-slate-200/80 text-xs cursor-pointer">
+              <span class="font-semibold text-slate-700">Show Past Resigned Employees (${hiddenPastResignedCount} exited prior to ${formatMonthLabel(state.selectedPayrollMonth)})</span>
+              <input id="toggle-past-resigned" type="checkbox" ${state.showPastResignedPayroll ? "checked" : ""} class="w-4 h-4 accent-indigo-600 rounded" />
+            </label>
+          ` : ""}
+
+          <!-- KPI Strip -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            ${kpiTile("Payroll Staff", payrollList.length, "indigo")}
+            ${kpiTile("Net Payout", `₹${formatINRPlain(totalNet)}`, "emerald")}
+            ${kpiTile("Total LOP", `${totalLop.toFixed(1)}d`, "rose")}
+            ${kpiTile("Late Marks", totalLate, "amber")}
+          </div>
+
+          <!-- Employee Payroll Cards -->
+          <div class="space-y-3">
+            ${payrollList.length === 0
+              ? `<div class="bg-white rounded-3xl p-8 text-center text-slate-400 text-xs border border-slate-200">No eligible employees for this payroll month.</div>`
+              : payrollList.map((p) => `
+                  <article class="bg-white rounded-2xl p-4 shadow-sm border ${p.resigned ? "border-rose-200" : "border-slate-200/80"} space-y-3">
+                    <div class="flex items-start justify-between gap-2">
+                      <div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <h3 class="text-sm font-extrabold text-slate-900">${escapeHtml(p.emp.name)} <span class="text-xs text-slate-400 font-semibold">(${escapeHtml(p.emp.id)})</span></h3>
+                          ${p.resigned ? `<span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 border border-rose-200">Resigned (LWD: ${p.lwd ? formatDateShort(p.lwd) : "N/A"})</span>` : ""}
+                        </div>
+                        <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(p.emp.designation)} • Gross ${formatINR(p.grossSalary)}</p>
+                      </div>
+                      <button type="button" data-payslip-emp="${p.emp.id}" class="open-payslip-btn px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-extrabold flex items-center gap-1 shrink-0">
+                        <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+                        <span>Pay Slip</span>
+                      </button>
+                    </div>
+
+                    <div class="grid grid-cols-3 sm:grid-cols-5 gap-2 text-center bg-slate-50 p-2.5 rounded-xl border border-slate-100 text-xs">
+                      <div><span class="block text-[10px] text-slate-400 font-semibold">PAID DAYS</span><strong>${p.paidDays}/${p.daysInMonth}</strong></div>
+                      <div><span class="block text-[10px] text-slate-400 font-semibold">LOP DAYS</span><strong class="text-rose-700">${p.lopDays}d</strong></div>
+                      <div><span class="block text-[10px] text-slate-400 font-semibold">LATE / EARLY</span><strong class="text-amber-700">${p.lateLoginsCount} / ${p.earlyLogoutsCount}</strong></div>
+                      <div><span class="block text-[10px] text-slate-400 font-semibold">DEDUCTIONS</span><strong>${formatINR(p.grossDeductions)}</strong></div>
+                      <div class="col-span-3 sm:col-span-1"><span class="block text-[10px] text-slate-400 font-semibold">NET PAY</span><strong class="text-emerald-700">${formatINR(p.netPay)}</strong></div>
+                    </div>
+                  </article>
+                `).join("")
+            }
+          </div>
+        </section>
+      `;
+    }
+
+    // =========================================================================
+    // 10. EVENT BINDING FOR AUTHENTICATED VIEWS
+    // =========================================================================
+    function bindAuthenticatedEvents() {
+      // Header & Nav
+      document.getElementById("btn-install-app")?.addEventListener("click", openInstallGuideModal);
+      document.getElementById("btn-logout")?.addEventListener("click", () => {
+        stopGpsWatch();
+        state.sessionUserId = null;
+        state.loginError = null;
+        showToast("Signed out successfully.", "info");
+        renderApp();
+      });
+
+      document.querySelectorAll(".nav-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.activeTab = btn.dataset.nav;
+          renderApp();
+        });
+      });
+
+      // Employee GPS-Only Clock-In / Clock-Out & GPS Simulator
+      document.getElementById("btn-gps-clock-in")?.addEventListener("click", () => executeGpsPunch("in"));
+      document.getElementById("btn-gps-clock-out")?.addEventListener("click", () => executeGpsPunch("out"));
+      document.getElementById("btn-gps-refresh")?.addEventListener("click", startRealGps);
+      document.querySelectorAll(".gps-sel-btn").forEach((b) => {
+        b.addEventListener("click", () => setGpsMode(b.dataset.gps));
+      });
+
+      // Employee Leave Form
+      document.getElementById("emp-leave-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const emp = getCurrentUser();
+        const leaveType = document.getElementById("lv-type").value;
+        const durationType = document.getElementById("lv-duration").value;
+        const startDate = document.getElementById("lv-start").value;
+        const endDate = durationType === "Half Day" ? startDate : document.getElementById("lv-end").value;
+        const reason = document.getElementById("lv-reason").value.trim();
+
+        if (endDate < startDate) return showToast("End date cannot be before start date.", "error");
+        const days = durationType === "Half Day" ? 0.5 : calcInclusiveDays(startDate, endDate);
+        const id = `LV-${Date.now()}`;
+
+        await saveRecord("leaveRequests", id, {
+          id,
+          empId: emp.id,
+          empName: emp.name,
+          leaveType,
+          durationType,
+          startDate,
+          endDate,
+          days,
+          reason,
+          status: "Pending",
+          reviewedBy: null,
+          createdAt: Date.now()
+        });
+        showToast("Leave request submitted for approval.", "success");
+        renderApp();
+      });
+
+      // Employee Regularization Form
+      document.getElementById("emp-reg-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const emp = getCurrentUser();
+        const id = `REG-${Date.now()}`;
+        await saveRecord("regularizationRequests", id, {
+          id,
+          empId: emp.id,
+          empName: emp.name,
+          dateKey: document.getElementById("reg-date").value,
+          requestedTime: document.getElementById("reg-time").value,
+          type: document.getElementById("reg-type").value,
+          reason: document.getElementById("reg-reason").value.trim(),
+          status: "Pending",
+          reviewedBy: null,
+          createdAt: Date.now()
+        });
+        showToast("Regularization request sent to Manager.", "success");
+        renderApp();
+      });
+
+      // Manager Approvals Hub
+      document.querySelectorAll(".appr-tab-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          state.approvalSubTab = b.dataset.apprTab;
+          renderApp();
+        });
+      });
+
+      document.querySelectorAll(".lv-action-btn").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const mgr = getCurrentUser();
+          await saveRecord("leaveRequests", b.dataset.lvId, {
+            status: b.dataset.lvAct,
+            reviewedBy: mgr.name,
+            reviewedAt: Date.now()
+          });
+          showToast(`Leave ${b.dataset.lvAct.toLowerCase()}.`, b.dataset.lvAct === "Approved" ? "success" : "info");
+          renderApp();
+        });
+      });
+
+      document.querySelectorAll(".reg-action-btn").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const mgr = getCurrentUser();
+          const reg = state.regularizationRequests.find((r) => r.id === b.dataset.regId);
+          if (!reg) return;
+          const decision = b.dataset.regAct;
+
+          await saveRecord("regularizationRequests", reg.id, {
+            status: decision,
+            reviewedBy: mgr.name,
+            reviewedAt: Date.now()
+          });
+
+          if (decision === "Approved") {
+            const emp = state.employees.find((e) => e.id === reg.empId);
+            const br = getBranchForEmployee(emp);
+            const logId = `LOG-${reg.empId}-${reg.dateKey}`;
+            const existing = state.attendanceLogs.find((l) => l.id === logId || (l.empId === reg.empId && l.dateKey === reg.dateKey));
+            const isoTime = `${reg.dateKey}T${reg.requestedTime}:00`;
+
+            if (existing) {
+              const updates = reg.type === "Missed Clock-In"
+                ? { clockInTime: isoTime, source: "Regularized" }
+                : { clockOutTime: isoTime, isEarlyLogout: false, earlyLogoutMinutes: 0, source: "Regularized" };
+              await saveRecord("attendanceLogs", existing.id, updates);
+            } else {
+              await saveRecord("attendanceLogs", logId, {
+                id: logId,
+                empId: reg.empId,
+                empName: reg.empName,
+                branchId: br?.id || "BR-HQ",
+                branchName: br?.name || "HQ",
+                dateKey: reg.dateKey,
+                clockInTime: reg.type === "Missed Clock-Out" ? `${reg.dateKey}T${emp?.shiftStart || "10:00"}:00` : isoTime,
+                clockOutTime: reg.type === "Missed Clock-In" ? null : isoTime,
+                clockInDistance: 0,
+                isDelayed: false,
+                delayedMinutes: 0,
+                isEarlyLogout: false,
+                earlyLogoutMinutes: 0,
+                overtimeMinutes: 0,
+                durationMinutes: 540,
+                isSimulated: false,
+                source: "Regularized",
+                createdAt: Date.now()
+              });
+            }
+          }
+
+          showToast(`Regularization ${decision.toLowerCase()}.`, decision === "Approved" ? "success" : "info");
+          renderApp();
+        });
+      });
+
+      // Manager Team Log Filters
+      document.getElementById("team-emp-filter")?.addEventListener("change", (e) => {
+        state.teamEmployeeFilter = e.target.value;
+        renderApp();
+      });
+      document.querySelectorAll(".team-filter-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          state.teamLogFilter = b.dataset.teamFilter;
+          renderApp();
+        });
+      });
+
+      // Manager Staff Directory (Filters, Edit, Mark Resigned, Reactivate)
+      document.getElementById("btn-add-emp")?.addEventListener("click", () => openEmployeeModal(null));
+      document.getElementById("staff-search-input")?.addEventListener("input", (e) => {
+        state.staffSearch = e.target.value;
+        renderApp();
+      });
+      document.querySelectorAll(".staff-status-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          state.staffStatusFilter = b.dataset.staffStatus;
+          renderApp();
+        });
+      });
+      document.querySelectorAll(".edit-emp-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          const emp = state.employees.find((x) => x.id === b.dataset.editEmp);
+          if (emp) openEmployeeModal(emp);
+        });
+      });
+      document.querySelectorAll(".resign-emp-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          const emp = state.employees.find((x) => x.id === b.dataset.resignEmp);
+          if (emp) openMarkResignedModal(emp);
+        });
+      });
+      document.querySelectorAll(".reactivate-emp-btn").forEach((b) => {
+        b.addEventListener("click", async () => {
+          const emp = state.employees.find((x) => x.id === b.dataset.reactivateEmp);
+          if (!emp) return;
+          await saveRecord("employees", emp.id, {
+            status: "Active",
+            lastWorkingDay: "",
+            resignationRemarks: ""
+          });
+          showToast(`${emp.name} reactivated successfully.`, "success");
+          renderApp();
+        });
+      });
+
+      // Manager Branches & Holidays
+      document.getElementById("btn-add-branch")?.addEventListener("click", () => openBranchModal(null));
+      document.querySelectorAll(".edit-branch-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          const br = state.branches.find((x) => x.id === b.dataset.editBranch);
+          if (br) openBranchModal(br);
+        });
+      });
+      document.getElementById("holiday-form")?.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const id = `HOL-${Date.now()}`;
+        await saveRecord("holidays", id, {
+          id,
+          date: document.getElementById("hol-date").value,
+          name: document.getElementById("hol-name").value.trim()
+        });
+        showToast("Company holiday added.", "success");
+        renderApp();
+      });
+      document.querySelectorAll(".del-hol-btn").forEach((b) => {
+        b.addEventListener("click", async () => {
+          await removeRecord("holidays", b.dataset.delHol);
+          showToast("Holiday removed.", "info");
+          renderApp();
+        });
+      });
+
+      // Payroll & Pay Slip Triggers
+      document.getElementById("payroll-month-picker")?.addEventListener("change", (e) => {
+        state.selectedPayrollMonth = e.target.value;
+        renderApp();
+      });
+      document.getElementById("toggle-past-resigned")?.addEventListener("change", (e) => {
+        state.showPastResignedPayroll = e.target.checked;
+        renderApp();
+      });
+      document.getElementById("btn-export-csv")?.addEventListener("click", () => exportPayrollCsv(state.selectedPayrollMonth));
+      document.getElementById("btn-open-my-payslip")?.addEventListener("click", (e) => {
+        openPaySlipModal(e.currentTarget.dataset.empId, state.selectedPayrollMonth);
+      });
+      document.querySelectorAll(".open-payslip-btn").forEach((b) => {
+        b.addEventListener("click", () => openPaySlipModal(b.dataset.payslipEmp, state.selectedPayrollMonth));
+      });
+    }
+
+    function updateLiveClock() {
+      const c = document.getElementById("live-clock-el");
+      const d = document.getElementById("live-date-el");
+      if (!c || !d) return;
+      const now = new Date();
+      c.textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      d.textContent = now.toLocaleDateString([], { weekday: "long", day: "numeric", month: "short", year: "numeric" });
+    }
+
+    window.addEventListener("load", () => {
+      clockInterval = setInterval(updateLiveClock, 1000);
+      bootstrapApp();
+    });
+  </script>
+</body>
+</html>
